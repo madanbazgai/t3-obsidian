@@ -4,6 +4,12 @@ import * as NodeFsPromises from "node:fs/promises";
 import * as NodePath from "node:path";
 import {
   VaultError,
+  duplicateNoteName,
+  ensureNoteFilename,
+  initialNoteContent,
+  isHtmlFilename,
+  isDrawingNote,
+  isNoteFilename,
   type CreateFileRequest,
   type CreateFolderRequest,
   type CreateFolderResponse,
@@ -66,10 +72,6 @@ function isMarkdownFilename(name: string): boolean {
   return name.toLowerCase().endsWith(MARKDOWN_EXTENSION);
 }
 
-function ensureMarkdownFilename(name: string): string {
-  return isMarkdownFilename(name) ? name : `${name}${MARKDOWN_EXTENSION}`;
-}
-
 function stripMarkdownExtension(name: string): string {
   return isMarkdownFilename(name) ? name.slice(0, -MARKDOWN_EXTENSION.length) : name;
 }
@@ -120,6 +122,7 @@ function assertNoSymlinksInDirectory(dirPath: string): Effect.Effect<void, Vault
 function walkDirectory(
   dirPath: string,
   relativeDir: string,
+  images: Map<string, string | null>,
 ): Effect.Effect<{ readonly nodes: VaultTreeNode[]; readonly fileCount: number }, VaultError> {
   return Effect.gen(function* () {
     const entries = yield* Effect.tryPromise({
@@ -149,7 +152,9 @@ function walkDirectory(
 
       if (entry.isDirectory()) {
         subdirs.push({ fullPath: fullEntryPath, relativePath: entryRelative, name: entry.name });
-      } else if (entry.isFile() && isMarkdownFilename(entry.name)) {
+      } else if (entry.isFile() && /\.(png|svg|jpe?g|webp|gif)$/i.test(entry.name)) {
+        images.set(entry.name, images.has(entry.name) ? null : entryRelative);
+      } else if (entry.isFile() && isNoteFilename(entry.name)) {
         fileCount += 1;
         files.push({
           type: "file",
@@ -164,7 +169,7 @@ function walkDirectory(
     const nestedFolders = yield* Effect.forEach(
       subdirs,
       (subdir) =>
-        walkDirectory(subdir.fullPath, subdir.relativePath).pipe(
+        walkDirectory(subdir.fullPath, subdir.relativePath, images).pipe(
           Effect.map((nested) => ({
             node: {
               type: "folder" as const,
@@ -194,7 +199,9 @@ function walkDirectory(
 function buildNoteDocument(relativePath: string, bytes: Buffer, updatedAt: string): NoteDocument {
   const rawContent = bytes.toString("utf8");
   const revision = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
-  const { frontmatter, body } = parseFrontmatter(rawContent);
+  const { frontmatter, body } = isHtmlFilename(relativePath)
+    ? { body: rawContent, frontmatter: { tags: [], properties: {} } }
+    : parseFrontmatter(rawContent);
   const name = NodePath.posix.basename(relativePath);
   const folder = NodePath.posix.dirname(relativePath);
 
@@ -241,8 +248,11 @@ const make = Effect.gen(function* () {
   const vaultName = NodePath.basename(canonicalRoot) || "Vault";
   const watchDebounceMs = config.watchDebounceMs ?? 150;
 
+  let imagePaths: Map<string, string | null> | undefined;
   const getTree: Effect.Effect<VaultTreeResponse, VaultError> = Effect.gen(function* () {
-    const { nodes, fileCount } = yield* walkDirectory(canonicalRoot, "");
+    const images = new Map<string, string | null>();
+    const { nodes, fileCount } = yield* walkDirectory(canonicalRoot, "", images);
+    imagePaths = images;
     return {
       vaultName,
       fileCount,
@@ -258,10 +268,10 @@ const make = Effect.gen(function* () {
       stat: fileStat,
     } = yield* resolveContainedFilePath(canonicalRoot, rawRelativePath);
 
-    if (!isMarkdownFilename(relativePath)) {
+    if (!isNoteFilename(relativePath)) {
       return yield* new VaultError({
         code: "UNSUPPORTED_FILE",
-        detail: `Only Markdown (.md) files are supported: ${relativePath}`,
+        detail: `Only Markdown, HTML and Excalidraw files are supported: ${relativePath}`,
         path: relativePath,
       });
     }
@@ -284,7 +294,34 @@ const make = Effect.gen(function* () {
         }),
     });
 
-    return buildNoteDocument(relativePath, bytes, fileStat.mtime.toISOString());
+    const note = buildNoteDocument(relativePath, bytes, fileStat.mtime.toISOString());
+    if (!isDrawingNote(note) || !note.rawContent.includes("## Embedded Files")) return note;
+    if (!imagePaths) yield* getTree;
+    const drawingImages: Record<string, string> = {};
+    let remaining = 16 * 1024 * 1024;
+    const embedded = note.rawContent.split("## Embedded Files")[1]?.split(/^#|^%%/m, 1)[0] ?? "";
+    const links = embedded.matchAll(
+      /^([a-zA-Z0-9_-]{16,64}):[ \t]*\[\[([^|\]\r\n]+?\.(png|svg|jpe?g|webp|gif))(?:\|[^\]\r\n]*)?\]\]/gim,
+    );
+    for (const [, id, target, extension] of links) {
+      if (!id || !target || !extension || remaining <= 0) continue;
+      const path = imagePaths?.get(target) ?? target;
+      const resolved = yield* resolveContainedFilePath(canonicalRoot, path).pipe(Effect.option);
+      if (
+        resolved._tag === "None" ||
+        !resolved.value.stat.isFile() ||
+        resolved.value.stat.size > remaining
+      )
+        continue;
+      const data = yield* Effect.promise(() =>
+        NodeFsPromises.readFile(resolved.value.absolutePath).catch(() => null),
+      );
+      if (!data) continue;
+      remaining -= data.length;
+      const mime = extension.toLowerCase().replace(/^jpg$/, "jpeg").replace(/^svg$/, "svg+xml");
+      drawingImages[id] = `data:image/${mime};base64,${data.toString("base64")}`;
+    }
+    return { ...note, drawingImages };
   });
 
   const saveNote = Effect.fn("VaultService.saveNote")(function* (input: SaveNoteRequest) {
@@ -294,10 +331,10 @@ const make = Effect.gen(function* () {
       stat: fileStat,
     } = yield* resolveContainedFilePath(canonicalRoot, input.path);
 
-    if (!isMarkdownFilename(relativePath)) {
+    if (!isNoteFilename(relativePath)) {
       return yield* new VaultError({
         code: "UNSUPPORTED_FILE",
-        detail: `Only Markdown (.md) files are supported: ${relativePath}`,
+        detail: `Only Markdown, HTML and Excalidraw files are supported: ${relativePath}`,
         path: relativePath,
       });
     }
@@ -328,11 +365,10 @@ const make = Effect.gen(function* () {
   const createFile = Effect.fn("VaultService.createFile")(function* (input: CreateFileRequest) {
     const parent = yield* resolveContainedDirectory(canonicalRoot, input.parentFolder);
     const cleanName = yield* validateEntryName(input.name);
-    const fileName = ensureMarkdownFilename(cleanName);
-    const displayName = stripMarkdownExtension(fileName);
+    const fileName = ensureNoteFilename(cleanName);
     const targetRelative = joinRelative(parent.relativePath, fileName);
     const targetAbsolute = NodePath.join(parent.absolutePath, fileName);
-    const content = input.content ?? `# ${displayName}\n`;
+    const content = input.content ?? initialNoteContent(fileName);
     const bytes = Buffer.from(content, "utf8");
 
     yield* Effect.tryPromise({
@@ -405,16 +441,16 @@ const make = Effect.gen(function* () {
       });
     }
 
-    if (isFile && !isMarkdownFilename(existing.relativePath)) {
+    if (isFile && !isNoteFilename(existing.relativePath)) {
       return yield* new VaultError({
         code: "UNSUPPORTED_FILE",
-        detail: `Only Markdown (.md) files can be renamed: ${existing.relativePath}`,
+        detail: `Only Markdown, HTML and Excalidraw files can be renamed: ${existing.relativePath}`,
         path: existing.relativePath,
       });
     }
 
     const cleanName = yield* validateEntryName(input.newName);
-    const targetName = isFile ? ensureMarkdownFilename(cleanName) : cleanName;
+    const targetName = isFile ? ensureNoteFilename(cleanName, existing.relativePath) : cleanName;
     const parentDir = NodePath.posix.dirname(existing.relativePath);
     const parentRelative = parentDir === "." ? "" : parentDir;
     const targetRelative = joinRelative(parentRelative, targetName);
@@ -456,10 +492,10 @@ const make = Effect.gen(function* () {
     rawRelativePath: string,
   ) {
     const existing = yield* resolveContainedFilePath(canonicalRoot, rawRelativePath);
-    if (!existing.stat.isFile() || !isMarkdownFilename(existing.relativePath)) {
+    if (!existing.stat.isFile() || !isNoteFilename(existing.relativePath)) {
       return yield* new VaultError({
         code: "UNSUPPORTED_FILE",
-        detail: `Only Markdown (.md) files can be duplicated: ${existing.relativePath}`,
+        detail: `Only Markdown, HTML and Excalidraw files can be duplicated: ${existing.relativePath}`,
         path: existing.relativePath,
       });
     }
@@ -477,10 +513,10 @@ const make = Effect.gen(function* () {
     const parentDir = NodePath.posix.dirname(existing.relativePath);
     const parentRelative = parentDir === "." ? "" : parentDir;
     const parentAbsolute = NodePath.dirname(existing.absolutePath);
-    const stem = stripMarkdownExtension(NodePath.posix.basename(existing.relativePath));
+    const sourceName = NodePath.posix.basename(existing.relativePath);
 
     for (let attempt = 1; attempt <= 100; attempt += 1) {
-      const candidateName = attempt === 1 ? `${stem} copy.md` : `${stem} copy ${attempt}.md`;
+      const candidateName = duplicateNoteName(sourceName, attempt);
       const candidateAbsolute = NodePath.join(parentAbsolute, candidateName);
       const candidateRelative = joinRelative(parentRelative, candidateName);
 

@@ -55,6 +55,7 @@ export const NoteDocument = Schema.Struct({
   folder: Schema.String,
   content: Schema.String,
   rawContent: Schema.String,
+  drawingImages: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   frontmatter: NoteFrontmatter,
   revision: Schema.String,
   updatedAt: Schema.String,

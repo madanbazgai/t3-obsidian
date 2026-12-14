@@ -23,6 +23,8 @@ import {
 } from "lucide-react";
 import { useRef, useState } from "react";
 import { cn } from "./lib/cn.ts";
+import { ensureNoteFilename, isHtmlFilename, isDrawingNote } from "@t3-obsidian/contracts";
+import { DrawingPreview } from "./components/DrawingPreview.tsx";
 import { MarkdownEditor } from "./components/MarkdownEditor.tsx";
 import { MarkdownLiveEditor } from "./components/MarkdownLiveEditor.tsx";
 import { MarkdownPreview } from "./components/MarkdownPreview.tsx";
@@ -41,7 +43,6 @@ import {
 import { VaultSidebar } from "./components/VaultSidebar.tsx";
 import {
   dirnameVaultPath,
-  ensureMarkdownFilename,
   hasTreePath,
   joinVaultPath,
   validateClientEntryName,
@@ -70,7 +71,7 @@ function validateNamePrompt(
   if (nameError) return nameError;
 
   if (prompt.kind === "new-file") {
-    const targetPath = joinVaultPath(prompt.parentFolder, ensureMarkdownFilename(trimmedValue));
+    const targetPath = joinVaultPath(prompt.parentFolder, ensureNoteFilename(trimmedValue));
     if (hasTreePath(tree, targetPath)) {
       return `File already exists: ${targetPath}`;
     }
@@ -86,7 +87,7 @@ function validateNamePrompt(
   }
 
   const targetName =
-    prompt.entryType === "file" ? ensureMarkdownFilename(trimmedValue) : trimmedValue;
+    prompt.entryType === "file" ? ensureNoteFilename(trimmedValue, prompt.path) : trimmedValue;
   const targetPath = joinVaultPath(dirnameVaultPath(prompt.path), targetName);
   if (targetPath !== prompt.path && hasTreePath(tree, targetPath)) {
     return `Target already exists: ${targetPath}`;
@@ -117,7 +118,11 @@ function VaultShell({
   const expandedFolders = useAtomValue(store.expandedFoldersAtom);
   const setExpandedFolders = useAtomSet(store.customExpandedFoldersAtom);
   const [sidebarCollapsed, setSidebarCollapsed] = useAtom(store.sidebarCollapsedAtom);
-  const [noteMode, setNoteMode] = useAtom(store.noteModeAtom);
+  const [markdownMode, setNoteMode] = useAtom(store.noteModeAtom);
+  const [htmlMode, setHtmlMode] = useAtom(store.htmlModeAtom);
+  const drawing = displayedNote && isDrawingNote(displayedNote);
+  const html = isHtmlFilename(displayedNote?.path ?? activePath ?? "");
+  const noteMode = html ? htmlMode : markdownMode;
   const toggleSidebar = useAtomSet(store.toggleSidebarAtom);
   const [quickOpen, setQuickOpen] = useAtom(store.quickOpenAtom);
   const [settingsOpen, setSettingsOpen] = useAtom(store.settingsOpenAtom);
@@ -251,7 +256,7 @@ function VaultShell({
       return null;
     }
 
-    const targetName = prompt.entryType === "file" ? ensureMarkdownFilename(value) : value;
+    const targetName = prompt.entryType === "file" ? ensureNoteFilename(value, prompt.path) : value;
     const targetPath = joinVaultPath(dirnameVaultPath(prompt.path), targetName);
     if (targetPath === prompt.path) {
       return null;
@@ -283,34 +288,40 @@ function VaultShell({
         )}
       </Button>
 
-      <ToggleGroup
-        aria-label="Note view mode"
-        value={[noteMode]}
-        deselectable={false}
-        onValueChange={(next) => {
-          const mode = next[0];
-          if (mode === "reading" || mode === "live" || mode === "edit") {
-            setNoteMode(mode satisfies NoteMode);
-          }
-        }}
-        className="vault-mode-switcher fixed top-3 right-3 z-20"
-      >
-        <Toggle value="reading" aria-label="Read mode" title="Read mode">
-          <ToggleIcon>
-            <BookOpenIcon className="size-4" />
-          </ToggleIcon>
-        </Toggle>
-        <Toggle value="live" aria-label="Read and edit mode" title="Read and edit mode">
-          <ToggleIcon>
-            <FilePenLineIcon className="size-4" />
-          </ToggleIcon>
-        </Toggle>
-        <Toggle value="edit" aria-label="Edit mode" title="Edit mode">
-          <ToggleIcon>
-            <Code2Icon className="size-4" />
-          </ToggleIcon>
-        </Toggle>
-      </ToggleGroup>
+      {!drawing && (
+        <ToggleGroup
+          aria-label="Note view mode"
+          value={[noteMode]}
+          deselectable={false}
+          onValueChange={(next) => {
+            const mode = next[0];
+            if (html) {
+              if (mode === "reading" || mode === "edit") setHtmlMode(mode);
+            } else if (mode === "reading" || mode === "live" || mode === "edit") {
+              setNoteMode(mode satisfies NoteMode);
+            }
+          }}
+          className="vault-mode-switcher fixed top-3 right-3 z-20"
+        >
+          <Toggle value="reading" aria-label="Read mode" title="Read mode">
+            <ToggleIcon>
+              <BookOpenIcon className="size-4" />
+            </ToggleIcon>
+          </Toggle>
+          {!html && (
+            <Toggle value="live" aria-label="Read and edit mode" title="Read and edit mode">
+              <ToggleIcon>
+                <FilePenLineIcon className="size-4" />
+              </ToggleIcon>
+            </Toggle>
+          )}
+          <Toggle value="edit" aria-label="Edit mode" title="Edit mode">
+            <ToggleIcon>
+              <Code2Icon className="size-4" />
+            </ToggleIcon>
+          </Toggle>
+        </ToggleGroup>
+      )}
 
       <Resizable
         autoSaveId="t3-obsidian-sidebar"
@@ -366,11 +377,22 @@ function VaultShell({
               </div>
             ) : null}
 
-            {noteMode === "edit" && displayedNote ? (
+            {drawing && displayedNote ? (
+              <DrawingPreview note={displayedNote} />
+            ) : noteMode === "edit" && displayedNote ? (
               <MarkdownEditor
                 key={displayedNote.path}
                 note={displayedNote}
                 onSave={(path, content) => saveNote({ path, content })}
+              />
+            ) : html && displayedNote ? (
+              <iframe
+                key={displayedNote.path}
+                title={`Preview ${displayedNote.name}`}
+                sandbox=""
+                referrerPolicy="no-referrer"
+                srcDoc={`<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'">${displayedNote.rawContent}`}
+                className="mt-14 block h-[calc(100%-3.5rem)] w-full border-0 bg-white"
               />
             ) : noteMode === "live" && displayedNote ? (
               <MarkdownLiveEditor

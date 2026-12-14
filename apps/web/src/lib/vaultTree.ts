@@ -1,3 +1,4 @@
+import { duplicateNoteName, ensureNoteFilename } from "@t3-obsidian/contracts";
 import type { VaultFileNode, VaultFolderNode, VaultTreeNode } from "@t3-obsidian/contracts";
 import type { TreeItemData } from "@ui-sdk/react/tree";
 
@@ -7,10 +8,6 @@ const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "bas
 
 export function isMarkdownFilename(name: string): boolean {
   return name.toLowerCase().endsWith(MARKDOWN_EXTENSION);
-}
-
-export function ensureMarkdownFilename(name: string): string {
-  return isMarkdownFilename(name) ? name : `${name}${MARKDOWN_EXTENSION}`;
 }
 
 export function stripMarkdownExtension(name: string): string {
@@ -256,10 +253,10 @@ export function predictDuplicateFile(
   existingPaths: ReadonlySet<string>,
 ): VaultFileNode {
   const folder = dirnameVaultPath(sourcePath);
-  const stem = stripMarkdownExtension(basenameVaultPath(sourcePath));
+  const sourceName = basenameVaultPath(sourcePath);
 
   for (let attempt = 1; attempt <= 100; attempt += 1) {
-    const name = attempt === 1 ? `${stem} copy.md` : `${stem} copy ${attempt}.md`;
+    const name = duplicateNoteName(sourceName, attempt);
     const path = joinVaultPath(folder, name);
     if (!existingPaths.has(path)) {
       return {
@@ -272,7 +269,7 @@ export function predictDuplicateFile(
     }
   }
 
-  const fallbackName = `${stem} copy.md`;
+  const fallbackName = duplicateNoteName(sourceName, 1);
   return {
     type: "file",
     path: joinVaultPath(folder, fallbackName),
@@ -358,7 +355,7 @@ export function resolveWikilinkTarget(
   if (!cleaned) return null;
 
   const lower = cleaned.toLowerCase();
-  const withExt = lower.endsWith(".md") ? lower : `${lower}.md`;
+  const withExt = ensureNoteFilename(lower);
 
   const exactPath = files.find(
     (file) => file.path.toLowerCase() === lower || file.path.toLowerCase() === withExt,

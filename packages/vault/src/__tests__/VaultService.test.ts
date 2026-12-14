@@ -146,6 +146,64 @@ describe("VaultService", () => {
     ).pipe(Effect.provide(makeTestLayer(30))),
   );
 
+  it.effect("keeps HTML source intact through file operations", () =>
+    Effect.gen(function* () {
+      const vault = yield* VaultService.VaultService;
+      const created = yield* vault.createFile({ parentFolder: "", name: "cats.html" });
+      expect(created.path).toBe("cats.html");
+      expect(created.rawContent).toBe("");
+      expect((yield* vault.getTree).tree).toContainEqual(
+        expect.objectContaining({ path: created.path }),
+      );
+      const content = "---\ntags: [cats]\n---\n<h1>Cats</h1>";
+      yield* vault.saveNote({ path: created.path, content });
+      const read = yield* vault.readNote(created.path);
+      expect(read.content).toBe(content);
+      expect(read.frontmatter.tags).toEqual([]);
+      const copy = yield* vault.duplicateFile(created.path);
+      expect(copy.path).toBe("cats copy.html");
+      yield* vault.renameEntry({ path: copy.path, newName: "dogs" });
+      expect((yield* vault.readNote("dogs.html")).rawContent).toBe(content);
+    }).pipe(Effect.provide(makeTestLayer())),
+  );
+
+  it.effect("reads drawing files and resolves only contained Obsidian attachments", () =>
+    Effect.gen(function* () {
+      const vault = yield* VaultService.VaultService;
+      const raw = '{"type":"excalidraw","elements":[]}';
+      yield* Effect.promise(async () => {
+        await NodeFsPromises.writeFile(NodePath.join(vaultDir, "Sketch.excalidraw"), raw);
+        await NodeFsPromises.writeFile(NodePath.join(vaultDir, "Daily", "cat.png"), "image");
+        await NodeFsPromises.writeFile(NodePath.join(outsideDir, "private.png"), "private");
+        await NodeFsPromises.symlink(
+          NodePath.join(outsideDir, "private.png"),
+          NodePath.join(vaultDir, "escape.png"),
+        );
+        await NodeFsPromises.writeFile(
+          NodePath.join(vaultDir, "Drawing.md"),
+          [
+            "---",
+            "excalidraw-plugin: parsed",
+            "---",
+            "## Embedded Files",
+            "aaaaaaaaaaaaaaaa: [[cat.png|100%]]",
+            "bbbbbbbbbbbbbbbb: [[escape.png]]",
+            "cccccccccccccccc: [[../outside/private.png]]",
+            "%%",
+            "## Drawing",
+            "```json",
+            raw,
+            "```",
+          ].join("\n"),
+        );
+      });
+      const note = yield* vault.readNote("Drawing.md");
+      expect(note.drawingImages).toEqual({ aaaaaaaaaaaaaaaa: "data:image/png;base64,aW1hZ2U=" });
+      expect((yield* vault.getTree).fileCount).toBe(5);
+      expect((yield* vault.readNote("Sketch.excalidraw")).rawContent).toBe(raw);
+    }).pipe(Effect.provide(makeTestLayer())),
+  );
+
   it.effect("creates, duplicates, renames, and deletes files and folders inside root", () =>
     Effect.gen(function* () {
       const vault = yield* VaultService.VaultService;

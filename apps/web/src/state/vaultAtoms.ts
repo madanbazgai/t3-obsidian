@@ -1,3 +1,4 @@
+import { ensureNoteFilename, initialNoteContent, isHtmlFilename } from "@t3-obsidian/contracts";
 import type {
   CreateFileRequest,
   CreateFolderRequest,
@@ -23,7 +24,6 @@ import {
   collectAncestorFolders,
   collectTopLevelFolders,
   dirnameVaultPath,
-  ensureMarkdownFilename,
   findTreeNode,
   flattenFiles,
   hasTreePath,
@@ -214,6 +214,7 @@ export function createVaultStore(
   const selectedPathAtom = Atom.make<string | null>(readHashPath());
   const customExpandedFoldersAtom = Atom.make<readonly string[] | null>(null);
   const sidebarCollapsedAtom = Atom.make(false);
+  const htmlModeAtom = Atom.make<"reading" | "edit">("reading");
   const noteModeAtom = Atom.make<NoteMode>("reading");
   const quickOpenAtom = Atom.make(false);
   const settingsOpenAtom = Atom.make(false);
@@ -629,7 +630,7 @@ export function createVaultStore(
       let echoId: number | null = null;
 
       if (canApplyOptimistically) {
-        const fileName = ensureMarkdownFilename(trimmedName);
+        const fileName = ensureNoteFilename(trimmedName);
         const displayName = stripMarkdownExtension(fileName);
         const targetPath = joinVaultPath(parentFolder, fileName);
         const currentTree = currentTreeSnapshot(get);
@@ -642,7 +643,7 @@ export function createVaultStore(
             fileName,
             displayName,
             parentFolder,
-            input.content ?? `# ${displayName}\n`,
+            input.content ?? initialNoteContent(fileName),
           );
 
           Atom.batch(() => {
@@ -665,6 +666,7 @@ export function createVaultStore(
 
             trackedNotePaths.add(targetPath);
             get.set(seededNotesAtom(targetPath), optimisticDoc);
+            if (isHtmlFilename(fileName)) get.set(htmlModeAtom, "edit");
             get.set(selectedPathAtom, targetPath);
             expandFoldersInRegistry(get, collectAncestorFolders(targetPath));
             writeHashPath(targetPath);
@@ -844,7 +846,9 @@ export function createVaultStore(
 
       if (existingNode !== null && validateClientEntryName(trimmedName) === null) {
         const targetName =
-          existingNode.type === "file" ? ensureMarkdownFilename(trimmedName) : trimmedName;
+          existingNode.type === "file"
+            ? ensureNoteFilename(trimmedName, existingNode.path)
+            : trimmedName;
         const parentDir = dirnameVaultPath(existingNode.path);
         const targetPath = joinVaultPath(parentDir, targetName);
 
@@ -1319,6 +1323,7 @@ export function createVaultStore(
     sidebarResizable,
     sidebarCollapsedAtom,
     noteModeAtom,
+    htmlModeAtom,
     collapseSidebarAtom,
     expandSidebarAtom,
     toggleSidebarAtom,

@@ -1,6 +1,6 @@
 "use client";
 
-import type { NoteDocument } from "@t3-obsidian/contracts";
+import { isHtmlFilename, type NoteDocument } from "@t3-obsidian/contracts";
 import { Textarea } from "@ui-sdk/react/textarea";
 import { useRef, useState } from "react";
 
@@ -44,7 +44,7 @@ export function MarkdownEditor({ note, onSave }: MarkdownEditorProps) {
     <div className="mx-auto flex min-h-full max-w-[660px] flex-col px-11 py-10">
       <Textarea
         autoFocus
-        aria-label="Edit markdown content"
+        aria-label={isHtmlFilename(note.path) ? "Edit HTML content" : "Edit markdown content"}
         autoResize
         spellCheck={false}
         value={draft}

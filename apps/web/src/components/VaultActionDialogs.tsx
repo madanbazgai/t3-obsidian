@@ -70,7 +70,7 @@ function NamePromptForm({ prompt, onSubmitName }: NamePromptFormProps) {
 
   const placeholder =
     prompt.kind === "new-file"
-      ? "Untitled note"
+      ? "Note.md or Page.html"
       : prompt.kind === "new-folder"
         ? "New folder"
         : prompt.currentName;

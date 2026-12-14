@@ -1,3 +1,4 @@
+import { ensureNoteFilename, initialNoteContent } from "@t3-obsidian/contracts";
 import type {
   CreateFileRequest,
   DeleteEntryResponse,
@@ -187,16 +188,16 @@ function createFixtureStore(options?: {
     },
     createFile: (input) => {
       const defaultCreate = (): NoteDocument => {
-        const fileName = input.name.endsWith(".md") ? input.name : `${input.name}.md`;
-        const displayName = fileName.slice(0, -3);
+        const fileName = ensureNoteFilename(input.name);
+        const displayName = fileName.replace(/\.md$/i, "");
         const fullPath = input.parentFolder ? `${input.parentFolder}/${fileName}` : fileName;
         const doc: NoteDocument = {
           path: fullPath,
           name: fileName,
           displayName,
           folder: input.parentFolder,
-          content: input.content ?? `# ${displayName}\n`,
-          rawContent: input.content ?? `# ${displayName}\n`,
+          content: input.content ?? initialNoteContent(fileName),
+          rawContent: input.content ?? initialNoteContent(fileName),
           frontmatter: { tags: [], properties: {} },
           revision: `rev-${fullPath}`,
           updatedAt: "2026-12-14T00:00:00.000Z",
@@ -712,6 +713,30 @@ describe("App", () => {
     for (const entry of modalComponents) {
       expect(entry.label, `${entry.component} ${entry.ref} has no name`).toBeTruthy();
     }
+  });
+
+  it("creates HTML in Edit and renders the saved source in an isolated Read view", async () => {
+    const user = userEvent.setup();
+    window.location.hash = "";
+    render(<App store={createFixtureStore()} appearanceStore={createAppearanceStore()} />);
+    await screen.findByRole("heading", { name: "Workspace Layout" });
+    await user.click(screen.getByRole("button", { name: "Read and edit mode" }));
+    await user.keyboard("{Control>}n{/Control}");
+    await user.type(await screen.findByLabelText("File name"), "cats.html{Enter}");
+    const editor = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Edit HTML content",
+    });
+    expect(editor.value).toBe("");
+    expect(screen.queryByRole("button", { name: "Read and edit mode" })).toBeNull();
+    await user.type(editor, "<h1>Cats</h1>");
+    await user.click(screen.getByRole("button", { name: "Read mode" }));
+    const frame = await screen.findByTitle("Preview cats.html");
+    expect(frame.getAttribute("sandbox")).toBe("");
+    await waitFor(() => expect(frame.getAttribute("srcdoc")).toContain("<h1>Cats</h1>"));
+    await user.click(screen.getByRole("button", { name: "Edit mode" }));
+    expect(
+      screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Edit HTML content" }).value,
+    ).toBe("<h1>Cats</h1>");
   });
 
   it("switches between Read, Read and edit (live preview), and Edit modes via top-right icons", async () => {

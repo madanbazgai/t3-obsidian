@@ -351,7 +351,7 @@ export function MarkdownPreview({
   if (!note) {
     return (
       <div className="mx-auto max-w-[660px] px-10 py-12 text-sm text-[var(--ui-muted-foreground)]">
-        {loading ? "Loading note..." : "Select a Markdown file from the sidebar or press ⌘P."}
+        {loading ? "Loading note..." : "Select a file from the sidebar or press ⌘P."}
       </div>
     );
   }

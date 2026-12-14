@@ -58,7 +58,7 @@ export const APP_KEYBINDINGS: readonly KeybindingDefinition[] = [
     command: "new-file",
     category: "Files",
     label: "New file",
-    description: "Create a new Markdown note in the current folder.",
+    description: "Create a Markdown or HTML file in the current folder.",
     shortcut: { key: "n", code: "KeyN", modKey: true },
   },
   {

@@ -264,7 +264,7 @@ export function SettingsDialog({
                   aria-current={isActive ? "page" : undefined}
                   onClick={() => setActiveSection(section.id)}
                   className={cn(
-                    "flex h-9 w-full items-center justify-start gap-2.5 rounded-lg border px-3 text-sm font-medium shadow-none transition-colors",
+                    "flex h-9 w-full items-center justify-start gap-2.5 rounded-lg border px-3 text-sm font-medium shadow-none focus-visible:outline-2 focus-visible:outline-offset-2",
                     isActive
                       ? "border-[var(--vault-ring)] bg-[var(--vault-card-bg)] text-[var(--ui-foreground)] shadow-xs"
                       : "border-transparent bg-transparent text-[var(--ui-muted-foreground)] hover:bg-[var(--ui-muted)]/70 hover:text-[var(--ui-foreground)]",
@@ -328,10 +328,10 @@ export function SettingsDialog({
                               aria-pressed={isActive}
                               onClick={() => onColorSchemeChange(option.value)}
                               className={cn(
-                                "flex h-auto w-full flex-col items-stretch gap-2 rounded-xl border p-2 shadow-none transition-colors",
+                                "settings-scheme relative isolate flex h-auto w-full flex-col items-stretch gap-2 rounded-xl border p-2 shadow-none focus-visible:outline-2 focus-visible:outline-offset-2",
                                 isActive
                                   ? "border-transparent bg-[var(--vault-accent-soft)] ring-2 ring-[var(--vault-ring)] ring-inset"
-                                  : "border-[var(--ui-border)] bg-[var(--vault-card-bg)] hover:bg-[var(--ui-muted)]",
+                                  : "border-[var(--ui-border)] bg-[var(--vault-card-bg)]",
                               )}
                             >
                               <ColorSchemeWireframe
@@ -393,8 +393,8 @@ export function SettingsDialog({
                                         }
                                       }}
                                       className={cn(
-                                        "relative flex size-[68px] shrink-0 items-center justify-center rounded-full border-0 bg-transparent p-1.5 shadow-none transition-transform hover:scale-105 hover:bg-transparent",
-                                        isPicked && "hover:scale-100",
+                                        "relative flex size-[68px] shrink-0 items-center justify-center rounded-full border-0 bg-transparent p-1.5 shadow-none motion-safe:transition-transform motion-safe:duration-150 motion-safe:ease-out motion-safe:hover:scale-105 hover:bg-transparent",
+                                        isPicked && "motion-safe:hover:scale-100",
                                       )}
                                     >
                                       <ThemeOrb palette={themeOption.previews[mode]} mode={mode} />

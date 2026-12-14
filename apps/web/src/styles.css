@@ -251,6 +251,30 @@ body {
   gap: 1rem;
 }
 
+/* Fade only the surface behind the preview. Selection and focus update immediately. */
+.settings-scheme[aria-pressed="false"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--ui-muted);
+  opacity: 0;
+}
+
+@media (hover: hover) {
+  .settings-scheme[aria-pressed="false"]:hover::before {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .settings-scheme[aria-pressed="false"]::before {
+    transition: opacity 130ms ease-out;
+  }
+}
+
 .settings-dialog-content[data-slot="dialog-content"] {
   width: min(80rem, calc(100vw - 3rem));
   height: min(60rem, calc(100vh - 3rem));

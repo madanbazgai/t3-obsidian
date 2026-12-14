@@ -2,6 +2,7 @@ import type {
   CreateFileRequest,
   DeleteEntryResponse,
   NoteDocument,
+  SaveNoteRequest,
   VaultEvent,
   VaultTreeNode,
   VaultTreeResponse,
@@ -126,6 +127,10 @@ function createFixtureStore(options?: {
     path: string,
     doc: NoteDocument,
   ) => Effect.Effect<NoteDocument, VaultClient.VaultRequestError>;
+  readonly onSaveNote?: (
+    input: SaveNoteRequest,
+    defaultSave: () => NoteDocument,
+  ) => Effect.Effect<NoteDocument, VaultClient.VaultRequestError>;
   readonly onCreateFile?: (
     input: CreateFileRequest,
     defaultCreate: () => NoteDocument,
@@ -161,6 +166,24 @@ function createFixtureStore(options?: {
         );
       }
       return options?.onFetchNote ? options.onFetchNote(notePath, found) : Effect.succeed(found);
+    },
+    saveNote: (input) => {
+      const defaultSave = (): NoteDocument => {
+        const existing = notes[input.path];
+        if (!existing) throw new Error(`Missing fixture note: ${input.path}`);
+        const updated: NoteDocument = {
+          ...existing,
+          content: input.content,
+          rawContent: input.content,
+          revision: `rev-saved-${input.path}-${input.content.length}`,
+          updatedAt: "2026-12-14T00:01:00.000Z",
+        };
+        notes[input.path] = updated;
+        return updated;
+      };
+      return options?.onSaveNote
+        ? options.onSaveNote(input, defaultSave)
+        : Effect.sync(defaultSave);
     },
     createFile: (input) => {
       const defaultCreate = (): NoteDocument => {
@@ -675,6 +698,7 @@ describe("App", () => {
     await user.click(await screen.findByRole("button", { name: "Keybindings" }));
 
     expect(await screen.findByRole("heading", { name: "Navigation" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Editor" })).toBeNull();
     expect(screen.getByRole("heading", { name: "Files" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Application" })).toBeTruthy();
     expect(screen.getByText("Quick open")).toBeTruthy();
@@ -686,6 +710,74 @@ describe("App", () => {
       .snapshot()
       .filter((entry) => !entry.offPage && entry.component !== "more");
     for (const entry of modalComponents) {
+      expect(entry.label, `${entry.component} ${entry.ref} has no name`).toBeTruthy();
+    }
+  });
+
+  it("switches between Read, Read and edit (live preview), and Edit modes via top-right icons", async () => {
+    const user = userEvent.setup();
+    window.location.hash = "";
+    const savedCalls: SaveNoteRequest[] = [];
+
+    const store = createFixtureStore({
+      onSaveNote: (input, defaultSave) => {
+        savedCalls.push(input);
+        return Effect.sync(defaultSave);
+      },
+    });
+
+    render(<App store={store} appearanceStore={createAppearanceStore()} />);
+    expect(await screen.findByRole("heading", { name: "Workspace Layout" })).toBeTruthy();
+
+    // Bare E/R keybindings were removed — pressing them does not switch modes.
+    await user.keyboard("e");
+    expect(screen.queryByRole("textbox", { name: "Edit markdown content" })).toBeNull();
+
+    // Top-right 3-icon switcher has Read, Read and edit, and Edit modes.
+    const readBtn = screen.getByRole("button", { name: "Read mode" });
+    const liveBtn = screen.getByRole("button", { name: "Read and edit mode" });
+    const editBtn = screen.getByRole("button", { name: "Edit mode" });
+    expect(readBtn.getAttribute("aria-pressed")).toBe("true");
+
+    // Switch to Read and edit (live preview) mode: clicking the heading edits ONLY that block while other blocks stay rendered.
+    await user.click(liveBtn);
+    expect(liveBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByRole("textbox", { name: "Edit active markdown block" })).toBeNull();
+
+    await user.click(screen.getByRole("heading", { name: "Workspace Layout" }));
+    const blockEditor = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Edit active markdown block",
+    });
+    expect(blockEditor.value).toBe("# Workspace Layout");
+    // The paragraph block below remains in rendered reading view (with clickable wikilink).
+    expect(screen.getByRole("link", { name: "Welcome" })).toBeTruthy();
+
+    await user.type(blockEditor, " v2");
+    await user.keyboard("{Escape}");
+
+    await waitFor(() => {
+      expect(savedCalls.length).toBeGreaterThanOrEqual(1);
+    });
+    expect(await screen.findByRole("heading", { name: "Workspace Layout v2" })).toBeTruthy();
+
+    // Switch to full Edit mode via top-right icon.
+    await user.click(editBtn);
+    expect(editBtn.getAttribute("aria-pressed")).toBe("true");
+    const fullEditor = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Edit markdown content",
+    });
+    expect(fullEditor.value).toContain("# Workspace Layout v2");
+
+    await user.type(fullEditor, "\n\nAdded in source edit mode.");
+    await user.click(readBtn);
+
+    expect(screen.queryByRole("textbox", { name: "Edit markdown content" })).toBeNull();
+    expect(await screen.findByText("Added in source edit mode.")).toBeTruthy();
+
+    const components = agent
+      .snapshot()
+      .filter((entry) => !entry.offPage && entry.component !== "more");
+    for (const entry of components) {
       expect(entry.label, `${entry.component} ${entry.ref} has no name`).toBeTruthy();
     }
   });

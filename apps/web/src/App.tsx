@@ -12,9 +12,19 @@ import { Button } from "@ui-sdk/react/button";
 import { createDialogController } from "@ui-sdk/react/dialog";
 import { createMenuController } from "@ui-sdk/react/menu";
 import { Resizable, ResizableHandle, ResizablePanel } from "@ui-sdk/react/resizable";
-import { PanelLeftCloseIcon, PanelLeftOpenIcon, XIcon } from "lucide-react";
+import { Toggle, ToggleGroup, ToggleIcon } from "@ui-sdk/react/toggle";
+import {
+  BookOpenIcon,
+  Code2Icon,
+  FilePenLineIcon,
+  PanelLeftCloseIcon,
+  PanelLeftOpenIcon,
+  XIcon,
+} from "lucide-react";
 import { useRef, useState } from "react";
 import { cn } from "./lib/cn.ts";
+import { MarkdownEditor } from "./components/MarkdownEditor.tsx";
+import { MarkdownLiveEditor } from "./components/MarkdownLiveEditor.tsx";
 import { MarkdownPreview } from "./components/MarkdownPreview.tsx";
 import { QuickSwitcherDialog } from "./components/QuickSwitcherDialog.tsx";
 import { SettingsDialog } from "./components/SettingsDialog.tsx";
@@ -41,6 +51,7 @@ import {
   SIDEBAR_PANEL_ID,
   defaultVaultStore,
   formatAsyncError,
+  type NoteMode,
   type VaultStore,
 } from "./state/vaultAtoms.ts";
 
@@ -106,6 +117,7 @@ function VaultShell({
   const expandedFolders = useAtomValue(store.expandedFoldersAtom);
   const setExpandedFolders = useAtomSet(store.customExpandedFoldersAtom);
   const [sidebarCollapsed, setSidebarCollapsed] = useAtom(store.sidebarCollapsedAtom);
+  const [noteMode, setNoteMode] = useAtom(store.noteModeAtom);
   const toggleSidebar = useAtomSet(store.toggleSidebarAtom);
   const [quickOpen, setQuickOpen] = useAtom(store.quickOpenAtom);
   const [settingsOpen, setSettingsOpen] = useAtom(store.settingsOpenAtom);
@@ -126,6 +138,7 @@ function VaultShell({
 
   const mutationError = useAtomValue(store.mutationErrorAtom);
   const clearMutationError = useAtomSet(store.clearMutationErrorAtom);
+  const saveNote = useAtomSet(store.saveNoteAtom);
   const createFile = useAtomSet(store.createFileAtom);
   const createFolder = useAtomSet(store.createFolderAtom);
   const renameEntry = useAtomSet(store.renameEntryAtom);
@@ -270,6 +283,35 @@ function VaultShell({
         )}
       </Button>
 
+      <ToggleGroup
+        aria-label="Note view mode"
+        value={[noteMode]}
+        deselectable={false}
+        onValueChange={(next) => {
+          const mode = next[0];
+          if (mode === "reading" || mode === "live" || mode === "edit") {
+            setNoteMode(mode satisfies NoteMode);
+          }
+        }}
+        className="vault-mode-switcher fixed top-3 right-3 z-20"
+      >
+        <Toggle value="reading" aria-label="Read mode" title="Read mode">
+          <ToggleIcon>
+            <BookOpenIcon className="size-4" />
+          </ToggleIcon>
+        </Toggle>
+        <Toggle value="live" aria-label="Read and edit mode" title="Read and edit mode">
+          <ToggleIcon>
+            <FilePenLineIcon className="size-4" />
+          </ToggleIcon>
+        </Toggle>
+        <Toggle value="edit" aria-label="Edit mode" title="Edit mode">
+          <ToggleIcon>
+            <Code2Icon className="size-4" />
+          </ToggleIcon>
+        </Toggle>
+      </ToggleGroup>
+
       <Resizable
         autoSaveId="t3-obsidian-sidebar"
         controller={store.sidebarResizable}
@@ -324,14 +366,31 @@ function VaultShell({
               </div>
             ) : null}
 
-            <MarkdownPreview
-              note={displayedNote}
-              loading={loadingInitial}
-              error={error}
-              files={files}
-              onOpenNote={selectFile}
-              onPrefetchNote={prefetchNote}
-            />
+            {noteMode === "edit" && displayedNote ? (
+              <MarkdownEditor
+                key={displayedNote.path}
+                note={displayedNote}
+                onSave={(path, content) => saveNote({ path, content })}
+              />
+            ) : noteMode === "live" && displayedNote ? (
+              <MarkdownLiveEditor
+                key={displayedNote.path}
+                note={displayedNote}
+                files={files}
+                onSave={(path, content) => saveNote({ path, content })}
+                onOpenNote={selectFile}
+                onPrefetchNote={prefetchNote}
+              />
+            ) : (
+              <MarkdownPreview
+                note={displayedNote}
+                loading={loadingInitial}
+                error={error}
+                files={files}
+                onOpenNote={selectFile}
+                onPrefetchNote={prefetchNote}
+              />
+            )}
           </main>
         </ResizablePanel>
       </Resizable>

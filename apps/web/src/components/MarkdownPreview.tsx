@@ -311,6 +311,27 @@ function renderBlockTokens(
   });
 }
 
+export function MarkdownBlockView({
+  content,
+  cacheKey,
+  files,
+  onOpenNote,
+  onPrefetchNote,
+}: {
+  readonly content: string;
+  readonly cacheKey: string;
+  readonly files: readonly VaultFileNode[];
+  readonly onOpenNote: (path: string) => void;
+  readonly onPrefetchNote?: ((path: string) => void) | undefined;
+}) {
+  const tokens = parseMarkdownTokens(content, cacheKey);
+  return (
+    <div className="vault-prose">
+      {renderBlockTokens(tokens, { files, onOpenNote, onPrefetchNote }, cacheKey)}
+    </div>
+  );
+}
+
 export function MarkdownPreview({
   note,
   loading,

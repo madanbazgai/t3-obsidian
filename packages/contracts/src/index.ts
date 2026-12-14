@@ -18,6 +18,7 @@ export {
   NoteFrontmatter,
   RenameEntryRequest,
   RenameEntryResponse,
+  SaveNoteRequest,
   VaultEvent,
   VaultFileNode,
   VaultFolderNode,
@@ -33,6 +34,7 @@ export {
   decodeNoteDocument,
   decodeRenameEntryRequest,
   decodeRenameEntryResponse,
+  decodeSaveNoteRequest,
   decodeVaultEvent,
   decodeVaultTreeResponse,
 } from "./vault.ts";

@@ -27,6 +27,7 @@ export interface KeybindingEventLike {
   readonly shiftKey: boolean;
   readonly altKey: boolean;
   readonly isComposing?: boolean;
+  readonly target?: EventTarget | null;
 }
 
 export const KEYBINDING_CATEGORIES: readonly KeybindingCategory[] = [
@@ -70,6 +71,25 @@ export const APP_KEYBINDINGS: readonly KeybindingDefinition[] = [
   },
 ];
 
+export function isEditableEventTarget(target: EventTarget | null | undefined): boolean {
+  if (!target || typeof HTMLElement === "undefined" || !(target instanceof HTMLElement)) {
+    return false;
+  }
+  const tagName = target.tagName;
+  if (tagName === "INPUT" || tagName === "TEXTAREA" || tagName === "SELECT") {
+    return true;
+  }
+  return target.isContentEditable;
+}
+
+function hasOpenModalDialog(): boolean {
+  if (typeof document === "undefined") return false;
+  return (
+    document.querySelector('[data-slot="dialog-content"], [data-slot="alert-dialog-content"]') !==
+    null
+  );
+}
+
 export function isMacPlatform(platform?: string): boolean {
   const value = platform ?? (typeof navigator !== "undefined" ? navigator.platform : "");
   return /mac|iphone|ipad|ipod/i.test(value);
@@ -88,8 +108,11 @@ export function matchesKeybinding(
   if (expectMod) {
     const hasSingleMod = (event.metaKey || event.ctrlKey) && !(event.metaKey && event.ctrlKey);
     if (!hasSingleMod) return false;
-  } else if (event.metaKey || event.ctrlKey) {
-    return false;
+  } else {
+    if (event.metaKey || event.ctrlKey) return false;
+    if (!expectAlt && (isEditableEventTarget(event.target) || hasOpenModalDialog())) {
+      return false;
+    }
   }
 
   if (event.shiftKey !== expectShift || event.altKey !== expectAlt) {

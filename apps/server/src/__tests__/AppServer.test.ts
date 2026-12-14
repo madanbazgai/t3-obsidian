@@ -164,6 +164,20 @@ describe("AppServer", () => {
         const file = yield* decodeNoteDocument(yield* Effect.promise(() => fileRes.json()));
         expect(file.path).toBe("Notes/Drafts/First Post.md");
 
+        const saveRes = yield* Effect.promise(() =>
+          fetch(`${bound.url}/api/note`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              path: file.path,
+              content: "# First Post\n\nEdited via PUT.\n",
+            }),
+          }),
+        );
+        expect(saveRes.status).toBe(200);
+        const saved = yield* decodeNoteDocument(yield* Effect.promise(() => saveRes.json()));
+        expect(saved.content).toContain("Edited via PUT.");
+
         const conflictRes = yield* post("/api/files", {
           parentFolder: "Notes/Drafts",
           name: "First Post",

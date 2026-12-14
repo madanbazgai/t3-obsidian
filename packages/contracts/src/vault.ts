@@ -74,6 +74,12 @@ export const HealthResponse = Schema.Struct({
 });
 export type HealthResponse = typeof HealthResponse.Type;
 
+export const SaveNoteRequest = Schema.Struct({
+  path: Schema.String,
+  content: Schema.String,
+});
+export type SaveNoteRequest = typeof SaveNoteRequest.Type;
+
 export const CreateFileRequest = Schema.Struct({
   parentFolder: Schema.String,
   name: Schema.String,
@@ -126,6 +132,7 @@ export const decodeVaultTreeResponse = Schema.decodeUnknownEffect(VaultTreeRespo
 export const decodeNoteDocument = Schema.decodeUnknownEffect(NoteDocument);
 export const decodeVaultEvent = Schema.decodeUnknownEffect(VaultEvent);
 export const decodeHealthResponse = Schema.decodeUnknownEffect(HealthResponse);
+export const decodeSaveNoteRequest = Schema.decodeUnknownEffect(SaveNoteRequest);
 export const decodeCreateFileRequest = Schema.decodeUnknownEffect(CreateFileRequest);
 export const decodeCreateFolderRequest = Schema.decodeUnknownEffect(CreateFolderRequest);
 export const decodeCreateFolderResponse = Schema.decodeUnknownEffect(CreateFolderResponse);

@@ -8,6 +8,7 @@ import {
   decodeDeleteEntryRequest,
   decodeDuplicateFileRequest,
   decodeRenameEntryRequest,
+  decodeSaveNoteRequest,
   isVaultError,
   vaultErrorToHttpStatus,
   type HealthResponse,
@@ -213,6 +214,26 @@ export const startAppServer: (
     async (req: NodeHttp.IncomingMessage, res: NodeHttp.ServerResponse) => {
       const method = req.method ?? "GET";
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
+
+      if (method === "PUT") {
+        if (url.pathname === "/api/note") {
+          await replyEffect(
+            res,
+            200,
+            readJsonBody(req).pipe(
+              Effect.flatMap((raw) => decodePayload(raw, decodeSaveNoteRequest)),
+              Effect.flatMap((input) => vault.saveNote(input)),
+            ),
+          );
+          return;
+        }
+
+        sendJson(res, 404, {
+          code: "NOT_FOUND",
+          message: "API endpoint not found.",
+        } satisfies VaultApiError);
+        return;
+      }
 
       if (method === "POST") {
         if (url.pathname === "/api/files") {

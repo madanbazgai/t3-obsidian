@@ -3,6 +3,7 @@ import type {
   CreateFolderRequest,
   NoteDocument,
   RenameEntryRequest,
+  SaveNoteRequest,
   VaultFileNode,
   VaultTreeNode,
   VaultTreeResponse,
@@ -158,6 +159,16 @@ function createSelfEchoTracker() {
   };
 }
 
+function stripLeadingFrontmatter(raw: string): string {
+  const normalized = raw.replace(/\r\n/g, "\n");
+  if (!normalized.startsWith("---\n")) return raw;
+  const endIndex = normalized.indexOf("\n---", 4);
+  if (endIndex === -1) return raw;
+  const afterClose = normalized.slice(endIndex + 4);
+  if (afterClose.length > 0 && !afterClose.startsWith("\n")) return raw;
+  return afterClose.replace(/^\n/, "");
+}
+
 function buildOptimisticNote(
   notePath: string,
   fileName: string,
@@ -188,6 +199,8 @@ function rewriteNotePath(doc: NoteDocument, nextPath: string, nextName: string):
   };
 }
 
+export type NoteMode = "reading" | "live" | "edit";
+
 export const SIDEBAR_PANEL_ID = "vault-sidebar";
 
 export function createVaultStore(
@@ -201,6 +214,7 @@ export function createVaultStore(
   const selectedPathAtom = Atom.make<string | null>(readHashPath());
   const customExpandedFoldersAtom = Atom.make<readonly string[] | null>(null);
   const sidebarCollapsedAtom = Atom.make(false);
+  const noteModeAtom = Atom.make<NoteMode>("reading");
   const quickOpenAtom = Atom.make(false);
   const settingsOpenAtom = Atom.make(false);
   const namePromptAtom = Atom.make<NamePromptState | null>(null);
@@ -553,6 +567,50 @@ export function createVaultStore(
   const collapseAllFoldersAtom = Atom.fnSync((_: void, get) => {
     get.set(customExpandedFoldersAtom, []);
   });
+
+  const saveNoteAtom = runtime.fn(
+    Effect.fn("VaultStore.saveNote")(function* (input: SaveNoteRequest, get: Atom.FnContext) {
+      const client = yield* VaultClient.VaultClient;
+      const previousDoc = readCachedNote(get.registry, input.path);
+      const echoId = selfEchoes.register([input.path]);
+
+      if (previousDoc) {
+        const optimisticDoc: NoteDocument = {
+          ...previousDoc,
+          rawContent: input.content,
+          content: stripLeadingFrontmatter(input.content),
+          revision: `optimistic:save:${input.path}:${Date.now()}`,
+          updatedAt: new Date().toISOString(),
+        };
+        Atom.batch(() => {
+          get.set(mutationErrorAtom, null);
+          trackedNotePaths.add(input.path);
+          get.set(seededNotesAtom(input.path), optimisticDoc);
+        });
+      }
+
+      const saved = yield* client.saveNote(input).pipe(
+        Effect.tapError((error) =>
+          Effect.sync(() => {
+            selfEchoes.cancel(echoId);
+            Atom.batch(() => {
+              get.set(mutationErrorAtom, error.message);
+              if (previousDoc) {
+                get.set(seededNotesAtom(input.path), previousDoc);
+              }
+            });
+          }),
+        ),
+      );
+
+      Atom.batch(() => {
+        trackedNotePaths.add(saved.path);
+        get.set(seededNotesAtom(saved.path), saved);
+      });
+      return saved;
+    }),
+    { concurrent: false },
+  );
 
   const createFileAtom = runtime.fn(
     Effect.fn("VaultStore.createFile")(function* (input: CreateFileRequest, get: Atom.FnContext) {
@@ -1260,6 +1318,7 @@ export function createVaultStore(
     customExpandedFoldersAtom,
     sidebarResizable,
     sidebarCollapsedAtom,
+    noteModeAtom,
     collapseSidebarAtom,
     expandSidebarAtom,
     toggleSidebarAtom,
@@ -1275,6 +1334,7 @@ export function createVaultStore(
     selectFileAtom,
     expandAllFoldersAtom,
     collapseAllFoldersAtom,
+    saveNoteAtom,
     createFileAtom,
     createFolderAtom,
     renameEntryAtom,

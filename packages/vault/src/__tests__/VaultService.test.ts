@@ -197,6 +197,20 @@ describe("VaultService", () => {
 
       const afterTree = yield* vault.getTree;
       expect(afterTree.fileCount).toBe(3);
+
+      const saved = yield* vault.saveNote({
+        path: "Welcome.md",
+        content: "---\ntags: [edited]\n---\n\n# Welcome Updated\n\nNew paragraph.\n",
+      });
+      expect(saved.path).toBe("Welcome.md");
+      expect(saved.frontmatter.tags).toEqual(["edited"]);
+      expect(saved.content).toContain("# Welcome Updated");
+
+      const reread = yield* vault.readNote("Welcome.md");
+      expect(reread.revision).toBe(saved.revision);
+      expect(reread.rawContent).toBe(
+        "---\ntags: [edited]\n---\n\n# Welcome Updated\n\nNew paragraph.\n",
+      );
     }).pipe(Effect.provide(makeTestLayer())),
   );
 });

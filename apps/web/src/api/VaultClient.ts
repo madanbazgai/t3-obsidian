@@ -13,6 +13,7 @@ import {
   type NoteDocument,
   type RenameEntryRequest,
   type RenameEntryResponse,
+  type SaveNoteRequest,
   type VaultEvent,
   type VaultTreeResponse,
 } from "@t3-obsidian/contracts";
@@ -40,6 +41,7 @@ export class VaultClient extends Context.Service<
   {
     readonly fetchTree: Effect.Effect<VaultTreeResponse, VaultRequestError>;
     readonly fetchNote: (notePath: string) => Effect.Effect<NoteDocument, VaultRequestError>;
+    readonly saveNote: (input: SaveNoteRequest) => Effect.Effect<NoteDocument, VaultRequestError>;
     readonly createFile: (
       input: CreateFileRequest,
     ) => Effect.Effect<NoteDocument, VaultRequestError>;
@@ -88,7 +90,7 @@ const decodeErrorResponse = Effect.fn("VaultClient.decodeErrorResponse")(functio
 
 const requestJson = Effect.fn("VaultClient.requestJson")(function* (
   url: string,
-  init?: { readonly method?: "GET" | "POST"; readonly body?: unknown },
+  init?: { readonly method?: "GET" | "POST" | "PUT"; readonly body?: unknown },
 ) {
   const response = yield* Effect.tryPromise({
     try: (signal) =>
@@ -200,6 +202,10 @@ export const layerLive = Layer.succeed(VaultClient, {
   fetchNote: Effect.fn("VaultClient.fetchNote")(function* (notePath: string) {
     const json = yield* requestJson(`/api/note?path=${encodeURIComponent(notePath)}`);
     return yield* decodeOrFail(decodeNoteDocument, json, "note");
+  }),
+  saveNote: Effect.fn("VaultClient.saveNote")(function* (input: SaveNoteRequest) {
+    const json = yield* requestJson("/api/note", { method: "PUT", body: input });
+    return yield* decodeOrFail(decodeNoteDocument, json, "saved note");
   }),
   createFile: Effect.fn("VaultClient.createFile")(function* (input: CreateFileRequest) {
     const json = yield* requestJson("/api/files", { method: "POST", body: input });

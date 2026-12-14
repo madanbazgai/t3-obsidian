@@ -11,6 +11,7 @@ import {
   type NoteDocument,
   type RenameEntryRequest,
   type RenameEntryResponse,
+  type SaveNoteRequest,
   type VaultEvent,
   type VaultTreeNode,
   type VaultTreeResponse,
@@ -45,6 +46,7 @@ export class VaultService extends Context.Service<
     readonly rootDir: string;
     readonly getTree: Effect.Effect<VaultTreeResponse, VaultError>;
     readonly readNote: (relativePath: string) => Effect.Effect<NoteDocument, VaultError>;
+    readonly saveNote: (input: SaveNoteRequest) => Effect.Effect<NoteDocument, VaultError>;
     readonly createFile: (input: CreateFileRequest) => Effect.Effect<NoteDocument, VaultError>;
     readonly createFolder: (
       input: CreateFolderRequest,
@@ -283,6 +285,44 @@ const make = Effect.gen(function* () {
     });
 
     return buildNoteDocument(relativePath, bytes, fileStat.mtime.toISOString());
+  });
+
+  const saveNote = Effect.fn("VaultService.saveNote")(function* (input: SaveNoteRequest) {
+    const {
+      relativePath,
+      absolutePath,
+      stat: fileStat,
+    } = yield* resolveContainedFilePath(canonicalRoot, input.path);
+
+    if (!isMarkdownFilename(relativePath)) {
+      return yield* new VaultError({
+        code: "UNSUPPORTED_FILE",
+        detail: `Only Markdown (.md) files are supported: ${relativePath}`,
+        path: relativePath,
+      });
+    }
+
+    if (!fileStat.isFile()) {
+      return yield* new VaultError({
+        code: "INVALID_PATH",
+        detail: `Path is not a file: ${relativePath}`,
+        path: relativePath,
+      });
+    }
+
+    const bytes = Buffer.from(input.content, "utf8");
+
+    yield* Effect.tryPromise({
+      try: () => NodeFsPromises.writeFile(absolutePath, bytes),
+      catch: () =>
+        new VaultError({
+          code: "IO_ERROR",
+          detail: `Failed to write file: ${relativePath}`,
+          path: relativePath,
+        }),
+    });
+
+    return buildNoteDocument(relativePath, bytes, new Date().toISOString());
   });
 
   const createFile = Effect.fn("VaultService.createFile")(function* (input: CreateFileRequest) {
@@ -570,6 +610,7 @@ const make = Effect.gen(function* () {
     rootDir: canonicalRoot,
     getTree,
     readNote,
+    saveNote,
     createFile,
     createFolder,
     renameEntry,

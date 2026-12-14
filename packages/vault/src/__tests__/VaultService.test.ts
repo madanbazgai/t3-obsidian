@@ -1,0 +1,148 @@
+import * as NodeFsPromises from "node:fs/promises";
+import * as NodeOs from "node:os";
+import * as NodePath from "node:path";
+import { it } from "@effect/vitest";
+import { isVaultError, type VaultEvent } from "@t3-obsidian/contracts";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import { afterEach, beforeEach, describe, expect } from "vite-plus/test";
+import * as VaultService from "../VaultService.ts";
+
+describe("VaultService", () => {
+  let tempRoot = "";
+  let vaultDir = "";
+  let outsideDir = "";
+
+  beforeEach(async () => {
+    tempRoot = await NodeFsPromises.mkdtemp(NodePath.join(NodeOs.tmpdir(), "t3-obsidian-vault-"));
+    vaultDir = NodePath.join(tempRoot, "my-vault");
+    outsideDir = NodePath.join(tempRoot, "outside");
+    await NodeFsPromises.mkdir(NodePath.join(vaultDir, "Architecture"), { recursive: true });
+    await NodeFsPromises.mkdir(NodePath.join(vaultDir, "Daily"), { recursive: true });
+    await NodeFsPromises.mkdir(NodePath.join(vaultDir, ".obsidian"), { recursive: true });
+    await NodeFsPromises.mkdir(outsideDir, { recursive: true });
+
+    await NodeFsPromises.writeFile(
+      NodePath.join(vaultDir, "Welcome.md"),
+      "---\ntags:\n  - vault\n  - overview\nupdated: 2026-12-14\n---\n\n# Welcome\n\nHello vault.\n",
+      "utf8",
+    );
+    await NodeFsPromises.writeFile(
+      NodePath.join(vaultDir, "Architecture", "Layout.md"),
+      "# Layout\n",
+      "utf8",
+    );
+    await NodeFsPromises.writeFile(
+      NodePath.join(vaultDir, "Daily", "2026-12-14.md"),
+      "# Daily\n",
+      "utf8",
+    );
+    await NodeFsPromises.writeFile(NodePath.join(vaultDir, "ignore.txt"), "plain text", "utf8");
+    await NodeFsPromises.writeFile(
+      NodePath.join(vaultDir, ".obsidian", "app.md"),
+      "# hidden\n",
+      "utf8",
+    );
+    await NodeFsPromises.writeFile(NodePath.join(outsideDir, "secret.md"), "# secret\n", "utf8");
+    await NodeFsPromises.symlink(
+      NodePath.join(outsideDir, "secret.md"),
+      NodePath.join(vaultDir, "escape.md"),
+    );
+  });
+
+  afterEach(async () => {
+    if (tempRoot) {
+      await NodeFsPromises.rm(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  const makeTestLayer = (watchDebounceMs = 40) =>
+    VaultService.layer.pipe(
+      Layer.provide(
+        Layer.succeed(VaultService.VaultConfig, { rootDir: vaultDir, watchDebounceMs }),
+      ),
+    );
+
+  it.effect("lists folders before files and skips hidden entries, non-markdown, and symlinks", () =>
+    Effect.gen(function* () {
+      const vault = yield* VaultService.VaultService;
+      const result = yield* vault.getTree;
+
+      expect(result.vaultName).toBe("my-vault");
+      expect(result.fileCount).toBe(3);
+      expect(result.tree.map((node) => `${node.type}:${node.name}`)).toEqual([
+        "folder:Architecture",
+        "folder:Daily",
+        "file:Welcome.md",
+      ]);
+    }).pipe(Effect.provide(makeTestLayer())),
+  );
+
+  it.effect("reads Markdown notes with YAML frontmatter and stable SHA-256 revision", () =>
+    Effect.gen(function* () {
+      const vault = yield* VaultService.VaultService;
+      const first = yield* vault.readNote("Welcome.md");
+      const second = yield* vault.readNote("Welcome.md");
+
+      expect(first.displayName).toBe("Welcome");
+      expect(first.folder).toBe("");
+      expect(first.frontmatter.tags).toEqual(["vault", "overview"]);
+      expect(first.frontmatter.updated).toBe("2026-12-14");
+      expect(first.content.trim()).toBe("# Welcome\n\nHello vault.");
+      expect(first.revision).toMatch(/^[a-f0-9]{64}$/);
+      expect(first.revision).toBe(second.revision);
+    }).pipe(Effect.provide(makeTestLayer())),
+  );
+
+  it.effect("rejects traversal, symlinks, hidden paths, non-markdown, and missing notes", () =>
+    Effect.gen(function* () {
+      const vault = yield* VaultService.VaultService;
+      const cases = [
+        ["../outside/secret.md", "OUTSIDE_ROOT"],
+        ["/etc/passwd", "OUTSIDE_ROOT"],
+        ["escape.md", "SYMLINK_FORBIDDEN"],
+        [".obsidian/app.md", "OUTSIDE_ROOT"],
+        ["ignore.txt", "UNSUPPORTED_FILE"],
+        ["Missing.md", "NOT_FOUND"],
+      ] as const;
+
+      for (const [candidate, expectedCode] of cases) {
+        const exit = yield* Effect.exit(vault.readNote(candidate));
+        expect(Exit.isFailure(exit)).toBe(true);
+        if (Exit.isFailure(exit)) {
+          const failure = exit.cause.reasons.find((r) => r._tag === "Fail")?.error;
+          expect(isVaultError(failure)).toBe(true);
+          if (isVaultError(failure)) {
+            expect(failure.code).toBe(expectedCode);
+          }
+        }
+      }
+    }).pipe(Effect.provide(makeTestLayer())),
+  );
+
+  it.live("emits debounced vault.changed events within a Scope", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const vault = yield* VaultService.VaultService;
+        const firstEvent = yield* Deferred.make<VaultEvent>();
+
+        yield* vault.watch((event) => {
+          Deferred.doneUnsafe(firstEvent, Exit.succeed(event));
+        });
+
+        yield* Effect.promise(() =>
+          NodeFsPromises.writeFile(
+            NodePath.join(vaultDir, "Architecture", "NewNote.md"),
+            "# New\n",
+            "utf8",
+          ),
+        );
+
+        const received = yield* Deferred.await(firstEvent).pipe(Effect.timeout("2 seconds"));
+        expect(received.type).toBe("vault.changed");
+      }),
+    ).pipe(Effect.provide(makeTestLayer(30))),
+  );
+});

@@ -1,0 +1,1118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>t3-obsidian — Minimal App Mockup</title>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif);
+      color: var(--foreground, #e8e8ed);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    /* App Window Shell */
+    .app-window {
+      width: 100%;
+      height: 580px;
+      display: flex;
+      position: relative;
+      background: var(--background, #141417);
+      color: var(--foreground, #e8e8ed);
+      border: 1px solid var(--border, #282830);
+      border-radius: var(--radius, 10px);
+      overflow: hidden;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.16);
+      outline: none;
+    }
+
+    .icon-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 24px;
+      min-width: 24px;
+      padding: 0 5px;
+      border: 1px solid transparent;
+      border-radius: calc(var(--radius, 8px) - 3px);
+      background: transparent;
+      color: var(--muted-foreground, #8e8e9a);
+      font-family: inherit;
+      font-size: 11px;
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+    }
+
+    .icon-btn:hover {
+      background: var(--secondary, #24242b);
+      color: var(--foreground, #e8e8ed);
+    }
+
+    .kbd-btn {
+      font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+      font-size: 10.5px;
+      letter-spacing: 0.02em;
+      padding: 0 6px;
+      border-color: var(--border, #2b2b34);
+      background: var(--background, #141417);
+    }
+
+    .kbd-btn:hover {
+      border-color: var(--ring, #7c6df2);
+      background: var(--secondary, #24242b);
+    }
+
+    /* Left Sidebar */
+    .sidebar {
+      width: 216px;
+      flex: 0 0 216px;
+      display: flex;
+      flex-direction: column;
+      background: var(--card, #18181d);
+      border-right: 1px solid var(--border, #282830);
+      min-height: 0;
+      transition: width 160ms ease, flex-basis 160ms ease, opacity 120ms ease;
+    }
+
+    .sidebar.collapsed {
+      width: 0;
+      flex-basis: 0;
+      border-right-width: 0;
+      overflow: hidden;
+      opacity: 0;
+    }
+
+    .sidebar-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 10px 8px 14px;
+      gap: 6px;
+      user-select: none;
+    }
+
+    .vault-title {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--muted-foreground, #8e8e9a);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .vault-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--primary, #7c6df2);
+      flex-shrink: 0;
+    }
+
+    .sidebar-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    /* File Tree */
+    .file-tree {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 2px 8px 16px;
+      user-select: none;
+    }
+
+    .tree-group {
+      margin-bottom: 2px;
+    }
+
+    .tree-row {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      height: 28px;
+      padding: 0 8px;
+      border: none;
+      border-radius: calc(var(--radius, 8px) - 3px);
+      background: transparent;
+      color: var(--muted-foreground, #a0a0ad);
+      font-family: inherit;
+      font-size: 12.5px;
+      text-align: left;
+      cursor: pointer;
+      transition: background 100ms ease, color 100ms ease;
+    }
+
+    .tree-row:hover {
+      background: var(--secondary, #23232a);
+      color: var(--foreground, #e8e8ed);
+    }
+
+    .tree-row.folder {
+      font-weight: 500;
+      color: var(--foreground, #d8d8e2);
+    }
+
+    .tree-row.file.active {
+      background: var(--accent-surface, rgba(124, 109, 242, 0.14));
+      color: var(--foreground, #ffffff);
+      font-weight: 500;
+    }
+
+    .tree-row.file.active .file-icon {
+      color: var(--primary, #7c6df2);
+      opacity: 1;
+    }
+
+    .chevron {
+      width: 12px;
+      height: 12px;
+      flex-shrink: 0;
+      color: var(--muted-foreground, #7c7c89);
+      transition: transform 140ms ease;
+    }
+
+    .tree-group.collapsed > .tree-row .chevron {
+      transform: rotate(-90deg);
+    }
+
+    .tree-children {
+      margin-left: 13px;
+      padding-left: 6px;
+      border-left: 1px solid var(--border, #26262e);
+    }
+
+    .tree-group.collapsed > .tree-children {
+      display: none;
+    }
+
+    .tree-label {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      flex: 1 1 auto;
+    }
+
+    .file-icon, .folder-icon {
+      width: 13px;
+      height: 13px;
+      flex-shrink: 0;
+      opacity: 0.72;
+    }
+
+    /* Main Reading Pane (full height, zero bars) */
+    .main-pane {
+      flex: 1 1 auto;
+      min-width: 0;
+      min-height: 0;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      background: var(--background, #141417);
+    }
+
+    .floating-expand-btn {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      z-index: 5;
+      display: none;
+      background: var(--card, #18181d);
+      border: 1px solid var(--border, #282830);
+    }
+
+    .floating-expand-btn.visible {
+      display: inline-flex;
+    }
+
+    .document-scroll {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 34px 40px 44px;
+    }
+
+    .document-inner {
+      max-width: 580px;
+      margin: 0 auto;
+    }
+
+    /* Frontmatter / Note Metadata Pills */
+    .note-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 14px;
+    }
+
+    .meta-pill {
+      display: inline-flex;
+      align-items: center;
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--secondary, #212128);
+      color: var(--muted-foreground, #9a9aa8);
+      border: 1px solid var(--border, #2c2c35);
+    }
+
+    .meta-pill.tag {
+      color: var(--primary, #9b8df7);
+      background: var(--accent-surface, rgba(124, 109, 242, 0.1));
+      border-color: transparent;
+    }
+
+    /* Rendered Markdown Typography */
+    .markdown-body {
+      font-size: 13.5px;
+      line-height: 1.68;
+      color: var(--foreground, #e4e4ea);
+    }
+
+    .markdown-body h1 {
+      margin: 0 0 14px;
+      font-size: 23px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+      line-height: 1.25;
+      color: var(--foreground, #f5f5f8);
+    }
+
+    .markdown-body h2 {
+      margin: 24px 0 8px;
+      padding-bottom: 5px;
+      font-size: 15.5px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      border-bottom: 1px solid var(--border, #26262f);
+      color: var(--foreground, #f0f0f4);
+    }
+
+    .markdown-body h3 {
+      margin: 16px 0 6px;
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--foreground, #e8e8ed);
+    }
+
+    .markdown-body p {
+      margin: 0 0 12px;
+    }
+
+    .markdown-body ul {
+      margin: 0 0 12px;
+      padding-left: 18px;
+    }
+
+    .markdown-body li {
+      margin: 4px 0;
+    }
+
+    .markdown-body ul.task-list {
+      list-style: none;
+      padding-left: 2px;
+    }
+
+    .markdown-body .task-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      margin: 5px 0;
+    }
+
+    .markdown-body .task-item input[type="checkbox"] {
+      margin-top: 4px;
+      accent-color: var(--primary, #7c6df2);
+      cursor: pointer;
+    }
+
+    .markdown-body .task-item.done span {
+      color: var(--muted-foreground, #858592);
+      text-decoration: line-through;
+    }
+
+    .markdown-body code {
+      font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+      font-size: 12px;
+      padding: 1.5px 5px;
+      border-radius: 4px;
+      background: var(--code-background, #1e1e25);
+      border: 1px solid var(--border, #2c2c35);
+    }
+
+    .markdown-body pre {
+      margin: 0 0 14px;
+      padding: 12px 14px;
+      border-radius: calc(var(--radius, 8px) - 1px);
+      background: var(--code-background, #1c1c23);
+      border: 1px solid var(--border, #2a2a33);
+      overflow-x: auto;
+    }
+
+    .markdown-body pre code {
+      padding: 0;
+      border: none;
+      background: transparent;
+      font-size: 11.8px;
+      line-height: 1.55;
+      display: block;
+    }
+
+    .markdown-body .callout {
+      margin: 0 0 14px;
+      padding: 10px 13px;
+      border-radius: calc(var(--radius, 8px) - 2px);
+      border: 1px solid var(--border, #282832);
+      border-left: 3px solid var(--primary, #7c6df2);
+      background: var(--card, #1a1a20);
+    }
+
+    .markdown-body .callout-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--primary, #9b8df7);
+      margin-bottom: 4px;
+    }
+
+    .markdown-body .callout p:last-child {
+      margin-bottom: 0;
+    }
+
+    .markdown-body .wikilink {
+      color: var(--primary, #9b8df7);
+      text-decoration: none;
+      border-bottom: 1px dashed currentColor;
+      cursor: pointer;
+      padding-bottom: 1px;
+    }
+
+    .markdown-body .wikilink:hover {
+      opacity: 0.85;
+      border-bottom-style: solid;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      margin: 0 0 14px;
+      border: 1px solid var(--border, #2a2a33);
+      border-radius: calc(var(--radius, 8px) - 2px);
+    }
+
+    .markdown-body table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+
+    .markdown-body th,
+    .markdown-body td {
+      text-align: left;
+      padding: 7px 10px;
+      border-bottom: 1px solid var(--border, #26262f);
+    }
+
+    .markdown-body th {
+      background: var(--card, #1a1a20);
+      font-weight: 600;
+      color: var(--muted-foreground, #9e9eab);
+    }
+
+    .markdown-body tr:last-child td {
+      border-bottom: none;
+    }
+
+    /* Command-P Quick Switcher Modal */
+    .modal-backdrop {
+      position: absolute;
+      inset: 0;
+      z-index: 30;
+      display: none;
+      align-items: flex-start;
+      justify-content: center;
+      padding: 64px 16px 16px;
+      background: rgba(0, 0, 0, 0.42);
+      backdrop-filter: blur(2px);
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .command-modal {
+      width: 100%;
+      max-width: 440px;
+      background: var(--popover, var(--card, #1c1c22));
+      color: var(--popover-foreground, var(--foreground, #ececf2));
+      border: 1px solid var(--border, #32323d);
+      border-radius: var(--radius, 10px);
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.36);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .modal-input-row {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--border, #2c2c36);
+    }
+
+    .modal-search-icon {
+      width: 15px;
+      height: 15px;
+      color: var(--muted-foreground, #8e8e9a);
+      flex-shrink: 0;
+    }
+
+    .modal-input {
+      flex: 1 1 auto;
+      min-width: 0;
+      border: none;
+      background: transparent;
+      color: var(--foreground, #ececf2);
+      font-family: inherit;
+      font-size: 13.5px;
+      outline: none;
+    }
+
+    .modal-input::placeholder {
+      color: var(--muted-foreground, #7d7d8a);
+    }
+
+    .modal-esc {
+      font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+      font-size: 10px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      border: 1px solid var(--border, #2e2e38);
+      color: var(--muted-foreground, #8e8e9a);
+      background: var(--background, #141417);
+      flex-shrink: 0;
+    }
+
+    .modal-results {
+      max-height: 270px;
+      overflow-y: auto;
+      padding: 6px;
+    }
+
+    .modal-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 10px;
+      border: none;
+      border-radius: calc(var(--radius, 8px) - 3px);
+      background: transparent;
+      color: var(--foreground, #e4e4ec);
+      font-family: inherit;
+      font-size: 12.5px;
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .modal-item.selected {
+      background: var(--accent-surface, rgba(124, 109, 242, 0.16));
+    }
+
+    .modal-item-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .modal-item-name {
+      font-weight: 500;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .modal-item-name mark {
+      background: transparent;
+      color: var(--primary, #9b8df7);
+      font-weight: 650;
+    }
+
+    .modal-item-folder {
+      font-size: 11px;
+      color: var(--muted-foreground, #888896);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .modal-empty {
+      padding: 20px 12px;
+      text-align: center;
+      font-size: 12.5px;
+      color: var(--muted-foreground, #888896);
+    }
+
+    .modal-hints {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 7px 14px;
+      border-top: 1px solid var(--border, #2a2a34);
+      font-size: 11px;
+      color: var(--muted-foreground, #7f7f8c);
+      background: var(--background, #141417);
+    }
+
+    .modal-hints span {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    /* Scrollbars */
+    .file-tree::-webkit-scrollbar,
+    .document-scroll::-webkit-scrollbar,
+    .modal-results::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+
+    .file-tree::-webkit-scrollbar-thumb,
+    .document-scroll::-webkit-scrollbar-thumb,
+    .modal-results::-webkit-scrollbar-thumb {
+      background: var(--border, #2e2e38);
+      border-radius: 999px;
+    }
+
+    .file-tree::-webkit-scrollbar-track,
+    .document-scroll::-webkit-scrollbar-track,
+    .modal-results::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    @media (max-width: 540px) {
+      .sidebar {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        z-index: 15;
+        box-shadow: 8px 0 24px rgba(0, 0, 0, 0.25);
+      }
+      .document-scroll {
+        padding: 26px 20px 32px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-window" id="appWindow" tabindex="0">
+    <!-- Minimal File Explorer Sidebar -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-header">
+        <div class="vault-title">
+          <span class="vault-dot"></span>
+          <span>Vault</span>
+        </div>
+        <div class="sidebar-actions">
+          <button class="icon-btn kbd-btn" id="openQuickSwitcherBtn" title="Quick Open (⌘P)" aria-label="Quick Open">⌘P</button>
+          <button class="icon-btn" id="collapseSidebarBtn" title="Hide sidebar" aria-label="Hide sidebar">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="2.5" width="12" height="11" rx="2"></rect>
+              <line x1="6" y1="2.5" x2="6" y2="13.5"></line>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="file-tree" id="fileTree" role="tree"></div>
+    </aside>
+
+    <!-- Distraction-Free Markdown Preview Pane -->
+    <main class="main-pane">
+      <button class="icon-btn floating-expand-btn" id="expandSidebarBtn" title="Show sidebar" aria-label="Show sidebar">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="2.5" width="12" height="11" rx="2"></rect>
+          <line x1="6" y1="2.5" x2="6" y2="13.5"></line>
+        </svg>
+      </button>
+
+      <div class="document-scroll" id="documentScroll">
+        <div class="document-inner">
+          <div class="note-meta" id="noteMeta"></div>
+          <article class="markdown-body" id="markdownPreview"></article>
+        </div>
+      </div>
+    </main>
+
+    <!-- Command-P Quick Open Modal -->
+    <div class="modal-backdrop" id="modalBackdrop" role="dialog" aria-modal="true" aria-label="Quick open file">
+      <div class="command-modal" id="commandModal">
+        <div class="modal-input-row">
+          <svg class="modal-search-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+            <circle cx="7" cy="7" r="4.5"></circle>
+            <line x1="10.4" y1="10.4" x2="14" y2="14"></line>
+          </svg>
+          <input
+            type="text"
+            class="modal-input"
+            id="modalInput"
+            placeholder="Find a file..."
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <span class="modal-esc">ESC</span>
+        </div>
+        <div class="modal-results" id="modalResults" role="listbox"></div>
+        <div class="modal-hints">
+          <span>↑↓ navigate &nbsp;·&nbsp; ↵ open</span>
+          <span>⌘P to toggle</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const TREE = [
+      {
+        type: "folder",
+        name: "Getting Started",
+        expanded: true,
+        children: [
+          { type: "file", id: "getting-started/welcome.md", name: "Welcome.md", folder: "Getting Started" },
+          { type: "file", id: "getting-started/markdown-syntax.md", name: "Markdown Syntax.md", folder: "Getting Started" }
+        ]
+      },
+      {
+        type: "folder",
+        name: "Architecture",
+        expanded: true,
+        children: [
+          { type: "file", id: "architecture/workspace-layout.md", name: "Workspace Layout.md", folder: "Architecture" },
+          { type: "file", id: "architecture/file-authority.md", name: "File Authority.md", folder: "Architecture" }
+        ]
+      },
+      {
+        type: "folder",
+        name: "Daily Notes",
+        expanded: false,
+        children: [
+          { type: "file", id: "daily-notes/2026-12-14.md", name: "2026-12-14.md", folder: "Daily Notes" },
+          { type: "file", id: "daily-notes/2026-12-13.md", name: "2026-12-13.md", folder: "Daily Notes" }
+        ]
+      },
+      { type: "file", id: "ideas.md", name: "Ideas.md", folder: "" }
+    ];
+
+    const ALL_FILES = [];
+    function collectFiles(nodes) {
+      for (const node of nodes) {
+        if (node.type === "folder") collectFiles(node.children);
+        else ALL_FILES.push(node);
+      }
+    }
+    collectFiles(TREE);
+
+    const NOTES = {
+      "getting-started/welcome.md": {
+        tags: ["#vault", "#overview"],
+        updated: "Updated today",
+        html: `
+          <h1>Welcome to t3-obsidian</h1>
+          <p>A calm, local-first Markdown vault with zero chrome. Plain <code>.md</code> files stay on disk as the single source of truth.</p>
+          <div class="callout">
+            <div class="callout-title">Quick Open</div>
+            <p>Press <code>⌘P</code> (or click <code>⌘P</code> in the sidebar) to filter and jump to any file from the keyboard.</p>
+          </div>
+          <h2>What's Inside</h2>
+          <ul>
+            <li><strong>Pure file explorer</strong> — Collapsible folders and files, no extra toolbars or status bars.</li>
+            <li><strong>Markdown preview</strong> — Headings, callouts, checklists, code blocks, tables, and clickable <a class="wikilink" data-target="architecture/workspace-layout.md">[[Workspace Layout]]</a> links.</li>
+            <li><strong>Clean architecture</strong> — Read <a class="wikilink" data-target="architecture/file-authority.md">[[File Authority]]</a> for how disk files remain authoritative.</li>
+          </ul>
+          <h2>Current Focus</h2>
+          <ul class="task-list">
+            <li class="task-item done"><input type="checkbox" checked /><span>Minimal sidebar with folders &amp; files only</span></li>
+            <li class="task-item done"><input type="checkbox" checked /><span>Command-P modal for instant file filtering</span></li>
+            <li class="task-item"><input type="checkbox" /><span>Scaffold <code>packages/contracts</code>, <code>packages/vault</code>, <code>apps/server</code>, and <code>apps/web</code></span></li>
+          </ul>
+          <pre><code>// Shared contract between server and web client
+export interface NoteDocument {
+  readonly path: string;
+  readonly revision: string;
+  readonly content: string;
+}</code></pre>`
+      },
+
+      "getting-started/markdown-syntax.md": {
+        tags: ["#guide", "#markdown"],
+        updated: "Updated 2d ago",
+        html: `
+          <h1>Markdown Syntax Preview</h1>
+          <p>Standard Markdown elements rendered cleanly in the distraction-free reading pane.</p>
+          <h2>Tables</h2>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Element</th><th>Syntax</th><th>Supported</th></tr></thead>
+              <tbody>
+                <tr><td>Inline code</td><td><code>\`code\`</code></td><td>Yes</td></tr>
+                <tr><td>Task list</td><td><code>- [x] done</code></td><td>Yes</td></tr>
+                <tr><td>Wikilink</td><td><code>[[Welcome]]</code></td><td>Yes</td></tr>
+                <tr><td>Fenced code</td><td><code>\`\`\`ts ... \`\`\`</code></td><td>Yes</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <h2>Typography &amp; Links</h2>
+          <p>Combine <strong>strong emphasis</strong>, <em>italics</em>, and inline <code>identifiers</code>. Jump directly to <a class="wikilink" data-target="getting-started/welcome.md">[[Welcome]]</a> or inspect <a class="wikilink" data-target="ideas.md">[[Ideas]]</a>.</p>`
+      },
+
+      "architecture/workspace-layout.md": {
+        tags: ["#architecture", "#monorepo"],
+        updated: "Updated today",
+        html: `
+          <h1>Workspace Layout</h1>
+          <p>Only four focused packages form the core foundation:</p>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Package</th><th>Role</th></tr></thead>
+              <tbody>
+                <tr><td><code>packages/contracts</code></td><td>Pure schemas, wire types, and typed errors</td></tr>
+                <tr><td><code>packages/vault</code></td><td>Safe path containment, tree listing, and file reading</td></tr>
+                <tr><td><code>apps/server</code></td><td>Thin Node HTTP/WS host serving the vault API and web UI</td></tr>
+                <tr><td><code>apps/web</code></td><td>Minimal React UI with sidebar tree, ⌘P switcher, and Markdown preview</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <h2>Dependency Direction</h2>
+          <pre><code>apps/web    ──▶ packages/contracts
+apps/server ──▶ packages/vault ──▶ packages/contracts</code></pre>
+          <p>No circular imports, no platform leaks into <code>contracts</code>, and strict TypeScript + lint rules across every workspace. Back to <a class="wikilink" data-target="getting-started/welcome.md">[[Welcome]]</a>.</p>`
+      },
+
+      "architecture/file-authority.md": {
+        tags: ["#architecture", "#storage"],
+        updated: "Updated yesterday",
+        html: `
+          <h1>File Authority</h1>
+          <p>Your vault directory on disk is always the source of truth.</p>
+          <div class="callout">
+            <div class="callout-title">Portability Guarantee</div>
+            <p>Every note is a plain UTF-8 <code>.md</code> file. Open the same folder in any text editor, commit it to Git, or back it up with standard tools.</p>
+          </div>
+          <h2>Guardrails</h2>
+          <ul>
+            <li><strong>Root containment</strong> — Every requested path is canonicalized and verified to stay inside the configured vault root.</li>
+            <li><strong>No symlink escape</strong> — Symlinks pointing outside the vault are rejected cleanly with a typed error.</li>
+            <li><strong>Live updates</strong> — External edits on disk trigger lightweight tree and active-note refreshes.</li>
+          </ul>`
+      },
+
+      "daily-notes/2026-12-14.md": {
+        tags: ["#daily"],
+        updated: "Today 19:18",
+        html: `
+          <h1>2026-12-14</h1>
+          <p>Iterating on the ultra-minimal layout—stripped top bar, bottom bar, and sidebar filter in favor of a keyboard-first <code>⌘P</code> modal.</p>
+          <h2>Checklist</h2>
+          <ul class="task-list">
+            <li class="task-item done"><input type="checkbox" checked /><span>Remove top bar and bottom status bar</span></li>
+            <li class="task-item done"><input type="checkbox" checked /><span>Move file filtering into Command-P modal</span></li>
+            <li class="task-item"><input type="checkbox" /><span>Start building the first vertical slice</span></li>
+          </ul>`
+      },
+
+      "daily-notes/2026-12-13.md": {
+        tags: ["#daily"],
+        updated: "Yesterday",
+        html: `
+          <h1>2026-12-13</h1>
+          <p>Completed initial architecture notes and decided to keep v1 strictly focused on local Markdown browsing and preview.</p>`
+      },
+
+      "ideas.md": {
+        tags: ["#backlog"],
+        updated: "Updated 3d ago",
+        html: `
+          <h1>Future Ideas (Deferred)</h1>
+          <p>Keep these out of the initial codebase until the core file tree, <code>⌘P</code> switcher, and Markdown preview feel rock-solid:</p>
+          <ul>
+            <li>Inline Markdown editing with revision-checked saves</li>
+            <li>Full-text search across note bodies</li>
+            <li>Backlinks panel and graph view</li>
+            <li>Desktop Electron wrapper</li>
+          </ul>`
+      }
+    };
+
+    let activeNoteId = "getting-started/welcome.md";
+    let modalOpen = false;
+    let modalSelectedIndex = 0;
+    let modalFilteredFiles = [...ALL_FILES];
+
+    const appWindowEl = document.getElementById("appWindow");
+    const sidebarEl = document.getElementById("sidebar");
+    const collapseSidebarBtn = document.getElementById("collapseSidebarBtn");
+    const expandSidebarBtn = document.getElementById("expandSidebarBtn");
+    const openQuickSwitcherBtn = document.getElementById("openQuickSwitcherBtn");
+    const fileTreeEl = document.getElementById("fileTree");
+    const noteMetaEl = document.getElementById("noteMeta");
+    const markdownPreviewEl = document.getElementById("markdownPreview");
+    const modalBackdropEl = document.getElementById("modalBackdrop");
+    const modalInputEl = document.getElementById("modalInput");
+    const modalResultsEl = document.getElementById("modalResults");
+
+    function createIcon(kind) {
+      if (kind === "chevron") {
+        return `<svg class="chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="4.5 6 8 9.5 11.5 6"></polyline></svg>`;
+      }
+      if (kind === "folder") {
+        return `<svg class="folder-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.7l1.3 1.5h5A1.5 1.5 0 0 1 14 6v6a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12V4.5Z"></path></svg>`;
+      }
+      return `<svg class="file-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5h5.2L12.5 5.8v7.7A1 1 0 0 1 11.5 14.5h-7.5A1 1 0 0 1 3 13.5v-10A1 1 0 0 1 4 2.5Z"></path><polyline points="9 2.5 9 6 12.5 6"></polyline></svg>`;
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/[&<>"']/g, (ch) => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;"
+      }[ch]));
+    }
+
+    function highlightMatch(text, query) {
+      if (!query) return escapeHtml(text);
+      const idx = text.toLowerCase().indexOf(query.toLowerCase());
+      if (idx === -1) return escapeHtml(text);
+      return (
+        escapeHtml(text.slice(0, idx)) +
+        `<mark>${escapeHtml(text.slice(idx, idx + query.length))}</mark>` +
+        escapeHtml(text.slice(idx + query.length))
+      );
+    }
+
+    function renderTree() {
+      fileTreeEl.innerHTML = "";
+
+      function buildNodes(nodes, container) {
+        for (const node of nodes) {
+          if (node.type === "folder") {
+            const group = document.createElement("div");
+            group.className = "tree-group" + (!node.expanded ? " collapsed" : "");
+
+            const row = document.createElement("button");
+            row.type = "button";
+            row.className = "tree-row folder";
+            row.innerHTML = `${createIcon("chevron")}${createIcon("folder")}<span class="tree-label">${escapeHtml(node.name)}</span>`;
+            row.addEventListener("click", () => {
+              node.expanded = !node.expanded;
+              group.classList.toggle("collapsed", !node.expanded);
+            });
+
+            const childrenWrap = document.createElement("div");
+            childrenWrap.className = "tree-children";
+            buildNodes(node.children, childrenWrap);
+
+            group.appendChild(row);
+            group.appendChild(childrenWrap);
+            container.appendChild(group);
+          } else {
+            const baseName = node.name.replace(/\.md$/i, "");
+            const row = document.createElement("button");
+            row.type = "button";
+            row.className = "tree-row file" + (node.id === activeNoteId ? " active" : "");
+            row.setAttribute("role", "treeitem");
+            row.setAttribute("aria-selected", String(node.id === activeNoteId));
+            row.innerHTML = `${createIcon("file")}<span class="tree-label">${escapeHtml(baseName)}</span>`;
+            row.addEventListener("click", () => selectNote(node.id));
+            container.appendChild(row);
+          }
+        }
+      }
+
+      buildNodes(TREE, fileTreeEl);
+    }
+
+    function selectNote(noteId) {
+      if (!NOTES[noteId]) return;
+      activeNoteId = noteId;
+      const note = NOTES[noteId];
+
+      for (const node of TREE) {
+        if (node.type === "folder" && node.children.some((c) => c.id === noteId)) {
+          node.expanded = true;
+        }
+      }
+
+      noteMetaEl.innerHTML =
+        note.tags.map((t) => `<span class="meta-pill tag">${escapeHtml(t)}</span>`).join("") +
+        `<span class="meta-pill">${escapeHtml(note.updated)}</span>`;
+
+      markdownPreviewEl.innerHTML = note.html;
+
+      markdownPreviewEl.querySelectorAll('.task-item input[type="checkbox"]').forEach((box) => {
+        box.addEventListener("change", (e) => {
+          e.target.closest(".task-item").classList.toggle("done", e.target.checked);
+        });
+      });
+
+      markdownPreviewEl.querySelectorAll(".wikilink").forEach((link) => {
+        link.addEventListener("click", (e) => {
+          e.preventDefault();
+          const target = link.getAttribute("data-target");
+          if (target) selectNote(target);
+        });
+      });
+
+      document.getElementById("documentScroll").scrollTop = 0;
+      renderTree();
+    }
+
+    function renderModalResults() {
+      const q = modalInputEl.value.trim();
+      const ql = q.toLowerCase();
+      modalFilteredFiles = ALL_FILES.filter((file) => {
+        if (!ql) return true;
+        const base = file.name.replace(/\.md$/i, "").toLowerCase();
+        return base.includes(ql) || file.folder.toLowerCase().includes(ql) || file.id.toLowerCase().includes(ql);
+      });
+
+      if (modalSelectedIndex >= modalFilteredFiles.length) {
+        modalSelectedIndex = Math.max(0, modalFilteredFiles.length - 1);
+      }
+
+      if (modalFilteredFiles.length === 0) {
+        modalResultsEl.innerHTML = `<div class="modal-empty">No matching files</div>`;
+        return;
+      }
+
+      modalResultsEl.innerHTML = "";
+      modalFilteredFiles.forEach((file, idx) => {
+        const baseName = file.name.replace(/\.md$/i, "");
+        const item = document.createElement("button");
+        item.type = "button";
+        item.className = "modal-item" + (idx === modalSelectedIndex ? " selected" : "");
+        item.setAttribute("role", "option");
+        item.setAttribute("aria-selected", String(idx === modalSelectedIndex));
+        item.innerHTML = `
+          <span class="modal-item-left">
+            ${createIcon("file")}
+            <span class="modal-item-name">${highlightMatch(baseName, q)}</span>
+          </span>
+          <span class="modal-item-folder">${escapeHtml(file.folder || "Root")}</span>
+        `;
+        item.addEventListener("mouseenter", () => {
+          modalSelectedIndex = idx;
+          updateModalSelection();
+        });
+        item.addEventListener("click", () => {
+          selectNote(file.id);
+          closeModal();
+        });
+        modalResultsEl.appendChild(item);
+      });
+    }
+
+    function updateModalSelection() {
+      const items = modalResultsEl.querySelectorAll(".modal-item");
+      items.forEach((el, idx) => {
+        const isSelected = idx === modalSelectedIndex;
+        el.classList.toggle("selected", isSelected);
+        el.setAttribute("aria-selected", String(isSelected));
+        if (isSelected) el.scrollIntoView({ block: "nearest" });
+      });
+    }
+
+    function openModal() {
+      modalOpen = true;
+      modalSelectedIndex = 0;
+      modalInputEl.value = "";
+      modalBackdropEl.classList.add("open");
+      renderModalResults();
+      requestAnimationFrame(() => modalInputEl.focus());
+    }
+
+    function closeModal() {
+      modalOpen = false;
+      modalBackdropEl.classList.remove("open");
+      appWindowEl.focus();
+    }
+
+    function setSidebarCollapsed(collapsed) {
+      sidebarEl.classList.toggle("collapsed", collapsed);
+      expandSidebarBtn.classList.toggle("visible", collapsed);
+    }
+
+    collapseSidebarBtn.addEventListener("click", () => setSidebarCollapsed(true));
+    expandSidebarBtn.addEventListener("click", () => setSidebarCollapsed(false));
+    openQuickSwitcherBtn.addEventListener("click", openModal);
+
+    modalBackdropEl.addEventListener("click", (e) => {
+      if (e.target === modalBackdropEl) closeModal();
+    });
+
+    modalInputEl.addEventListener("input", () => {
+      modalSelectedIndex = 0;
+      renderModalResults();
+    });
+
+    modalInputEl.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        if (modalFilteredFiles.length > 0) {
+          modalSelectedIndex = (modalSelectedIndex + 1) % modalFilteredFiles.length;
+          updateModalSelection();
+        }
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        if (modalFilteredFiles.length > 0) {
+          modalSelectedIndex = (modalSelectedIndex - 1 + modalFilteredFiles.length) % modalFilteredFiles.length;
+          updateModalSelection();
+        }
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        const chosen = modalFilteredFiles[modalSelectedIndex];
+        if (chosen) {
+          selectNote(chosen.id);
+          closeModal();
+        }
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        closeModal();
+      }
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (modalOpen) closeModal();
+        else openModal();
+      } else if (e.key === "Escape" && modalOpen) {
+        e.preventDefault();
+        closeModal();
+      }
+    }, true);
+
+    selectNote(activeNoteId);
+  </script>
+</body>
+</html>

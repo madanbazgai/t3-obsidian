@@ -39,14 +39,13 @@ export interface DeletePromptState {
 
 interface NamePromptFormProps {
   readonly prompt: NamePromptState;
-  readonly onSubmitName: (value: string) => Promise<string | null>;
+  readonly onSubmitName: (value: string) => string | null;
 }
 
 function NamePromptForm({ prompt, onSubmitName }: NamePromptFormProps) {
   const initialValue = prompt.kind === "rename" ? prompt.currentName : "";
   const [value, setValue] = useState(initialValue);
   const [error, setError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
 
   const title =
     prompt.kind === "new-file"
@@ -78,24 +77,21 @@ function NamePromptForm({ prompt, onSubmitName }: NamePromptFormProps) {
 
   const submitLabel = prompt.kind === "rename" ? "Rename" : "Create";
 
-  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const trimmed = value.trim();
     if (!trimmed) {
       setError("Please enter a name.");
       return;
     }
-    setSubmitting(true);
-    setError(null);
-    const err = await onSubmitName(trimmed);
-    setSubmitting(false);
-    if (err) {
-      setError(err);
+    const validationError = onSubmitName(trimmed);
+    if (validationError) {
+      setError(validationError);
     }
   }
 
   return (
-    <form className="flex flex-col gap-4" onSubmit={(event) => void handleSubmit(event)}>
+    <form className="flex flex-col gap-4" onSubmit={handleSubmit}>
       <div className="flex flex-col gap-1">
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription className="text-xs text-[var(--ui-muted-foreground)]">
@@ -117,7 +113,7 @@ function NamePromptForm({ prompt, onSubmitName }: NamePromptFormProps) {
       </Field>
       <div className="flex items-center justify-end gap-2">
         <DialogClose>Cancel</DialogClose>
-        <Button type="submit" data-variant="solid" disabled={submitting}>
+        <Button type="submit" data-variant="solid">
           {submitLabel}
         </Button>
       </div>
@@ -129,9 +125,9 @@ interface VaultActionDialogsProps {
   readonly namePrompt: NamePromptState | null;
   readonly deletePrompt: DeletePromptState | null;
   readonly onCloseNamePrompt: () => void;
-  readonly onSubmitNamePrompt: (prompt: NamePromptState, value: string) => Promise<string | null>;
+  readonly onSubmitNamePrompt: (prompt: NamePromptState, value: string) => string | null;
   readonly onCloseDeletePrompt: () => void;
-  readonly onConfirmDelete: (prompt: DeletePromptState) => Promise<void>;
+  readonly onConfirmDelete: (prompt: DeletePromptState) => void;
 }
 
 export function VaultActionDialogs({
@@ -175,7 +171,7 @@ export function VaultActionDialogs({
             const target = deletePrompt;
             onCloseDeletePrompt();
             if (details.returnValue === "confirm" && target) {
-              void onConfirmDelete(target);
+              onConfirmDelete(target);
             }
           }
         }}

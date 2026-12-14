@@ -9,8 +9,13 @@ import {
   DialogTitle,
   type DialogController,
 } from "@ui-sdk/react/dialog";
-import { MoonIcon, PaletteIcon, SunIcon, XIcon } from "lucide-react";
-import type { CSSProperties } from "react";
+import { KeyboardIcon, MoonIcon, PaletteIcon, SunIcon, XIcon } from "lucide-react";
+import { useState, type CSSProperties } from "react";
+import {
+  APP_KEYBINDINGS,
+  KEYBINDING_CATEGORIES,
+  formatKeybindingParts,
+} from "../lib/keybindings.ts";
 import {
   THEME_OPTIONS,
   THEME_ORB_RENDER_SPECS,
@@ -21,6 +26,16 @@ import {
   type ThemePreviewPalette,
 } from "../lib/themes.ts";
 import { cn } from "../lib/cn.ts";
+
+type SettingsSectionId = "appearance" | "keybindings";
+
+const SETTINGS_SECTIONS: ReadonlyArray<{
+  readonly id: SettingsSectionId;
+  readonly label: string;
+}> = [
+  { id: "appearance", label: "Appearance" },
+  { id: "keybindings", label: "Keybindings" },
+];
 
 interface SettingsDialogProps {
   readonly controller: DialogController;
@@ -227,8 +242,10 @@ export function SettingsDialog({
   onDarkThemeChange,
   onThemeChange,
 }: SettingsDialogProps) {
+  const [activeSection, setActiveSection] = useState<SettingsSectionId>("appearance");
   const lightPalette = getThemePreviewPalette(lightTheme, "light");
   const darkPalette = getThemePreviewPalette(darkTheme, "dark");
+  const activeSectionLabel = activeSection === "keybindings" ? "Keybindings" : "Appearance";
 
   return (
     <Dialog controller={controller} open={open} onOpenChange={onOpenChange}>
@@ -237,18 +254,37 @@ export function SettingsDialog({
         <div className="flex h-full min-h-0 w-full">
           <nav
             aria-label="Settings sections"
-            className="flex w-60 shrink-0 flex-col border-r border-[var(--ui-border)] bg-[var(--vault-sidebar-bg)] p-3"
+            className="flex w-60 shrink-0 flex-col gap-1 border-r border-[var(--ui-border)] bg-[var(--vault-sidebar-bg)] p-3"
           >
-            <div
-              aria-current="page"
-              className="flex items-center gap-2.5 rounded-lg border border-[var(--vault-ring)] bg-[var(--vault-card-bg)] px-3 py-2 text-sm font-medium text-[var(--ui-foreground)] shadow-xs"
-            >
-              <PaletteIcon
-                className="size-4 shrink-0 text-[var(--vault-accent)]"
-                aria-hidden="true"
-              />
-              <span>Appearance</span>
-            </div>
+            {SETTINGS_SECTIONS.map((section) => {
+              const isActive = activeSection === section.id;
+              return (
+                <Button
+                  key={section.id}
+                  aria-current={isActive ? "page" : undefined}
+                  onClick={() => setActiveSection(section.id)}
+                  className={cn(
+                    "flex h-9 w-full items-center justify-start gap-2.5 rounded-lg border px-3 text-sm font-medium shadow-none transition-colors",
+                    isActive
+                      ? "border-[var(--vault-ring)] bg-[var(--vault-card-bg)] text-[var(--ui-foreground)] shadow-xs"
+                      : "border-transparent bg-transparent text-[var(--ui-muted-foreground)] hover:bg-[var(--ui-muted)]/70 hover:text-[var(--ui-foreground)]",
+                  )}
+                >
+                  {section.id === "appearance" ? (
+                    <PaletteIcon
+                      className={cn("size-4 shrink-0", isActive && "text-[var(--vault-accent)]")}
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <KeyboardIcon
+                      className={cn("size-4 shrink-0", isActive && "text-[var(--vault-accent)]")}
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span>{section.label}</span>
+                </Button>
+              );
+            })}
           </nav>
 
           <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--vault-surface-bg)]">
@@ -258,7 +294,7 @@ export function SettingsDialog({
                 <span aria-hidden="true" className="text-[var(--ui-muted-foreground)]">
                   /
                 </span>
-                <span>Appearance</span>
+                <span>{activeSectionLabel}</span>
               </DialogTitle>
               <DialogClose
                 aria-label="Close settings"
@@ -270,138 +306,192 @@ export function SettingsDialog({
 
             <div className="min-h-0 flex-1 overflow-y-auto px-10 py-8">
               <div className="mx-auto flex max-w-[52rem] flex-col gap-8">
-                <section aria-labelledby="settings-color-scheme-heading">
-                  <h3
-                    id="settings-color-scheme-heading"
-                    className="mb-3 text-sm font-semibold text-[var(--ui-foreground)]"
-                  >
-                    Color scheme
-                  </h3>
-                  <div
-                    role="group"
-                    aria-label="Color scheme"
-                    className="grid w-full grid-cols-3 gap-3"
-                  >
-                    {COLOR_SCHEME_OPTIONS.map((option) => {
-                      const isActive = colorScheme === option.value;
-                      return (
-                        <Button
-                          key={option.value}
-                          aria-pressed={isActive}
-                          onClick={() => onColorSchemeChange(option.value)}
-                          className={cn(
-                            "flex h-auto w-full flex-col items-stretch gap-2 rounded-xl border p-2 shadow-none transition-colors",
-                            isActive
-                              ? "border-transparent bg-[var(--vault-accent-soft)] ring-2 ring-[var(--vault-ring)] ring-inset"
-                              : "border-[var(--ui-border)] bg-[var(--vault-card-bg)] hover:bg-[var(--ui-muted)]",
-                          )}
-                        >
-                          <ColorSchemeWireframe
-                            mode={option.value}
-                            lightPalette={lightPalette}
-                            darkPalette={darkPalette}
-                          />
-                          <span
-                            className={cn(
-                              "flex items-center justify-center text-xs font-medium",
-                              isActive
-                                ? "text-[var(--ui-foreground)]"
-                                : "text-[var(--ui-muted-foreground)]",
-                            )}
-                          >
-                            {option.label}
-                          </span>
-                        </Button>
-                      );
-                    })}
-                  </div>
-                </section>
+                {activeSection === "appearance" ? (
+                  <>
+                    <section aria-labelledby="settings-color-scheme-heading">
+                      <h3
+                        id="settings-color-scheme-heading"
+                        className="mb-3 text-sm font-semibold text-[var(--ui-foreground)]"
+                      >
+                        Color scheme
+                      </h3>
+                      <div
+                        role="group"
+                        aria-label="Color scheme"
+                        className="grid w-full grid-cols-3 gap-3"
+                      >
+                        {COLOR_SCHEME_OPTIONS.map((option) => {
+                          const isActive = colorScheme === option.value;
+                          return (
+                            <Button
+                              key={option.value}
+                              aria-pressed={isActive}
+                              onClick={() => onColorSchemeChange(option.value)}
+                              className={cn(
+                                "flex h-auto w-full flex-col items-stretch gap-2 rounded-xl border p-2 shadow-none transition-colors",
+                                isActive
+                                  ? "border-transparent bg-[var(--vault-accent-soft)] ring-2 ring-[var(--vault-ring)] ring-inset"
+                                  : "border-[var(--ui-border)] bg-[var(--vault-card-bg)] hover:bg-[var(--ui-muted)]",
+                              )}
+                            >
+                              <ColorSchemeWireframe
+                                mode={option.value}
+                                lightPalette={lightPalette}
+                                darkPalette={darkPalette}
+                              />
+                              <span
+                                className={cn(
+                                  "flex items-center justify-center text-xs font-medium",
+                                  isActive
+                                    ? "text-[var(--ui-foreground)]"
+                                    : "text-[var(--ui-muted-foreground)]",
+                                )}
+                              >
+                                {option.label}
+                              </span>
+                            </Button>
+                          );
+                        })}
+                      </div>
+                    </section>
 
-                <section aria-labelledby="settings-themes-heading">
-                  <h3
-                    id="settings-themes-heading"
-                    className="mb-3 text-sm font-semibold text-[var(--ui-foreground)]"
-                  >
-                    Themes
-                  </h3>
-                  <div className="grid w-full grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                    {THEME_OPTIONS.map((themeOption) => {
-                      const isLightActive = lightTheme === themeOption.id;
-                      const isDarkActive = darkTheme === themeOption.id;
-                      return (
-                        <div
-                          key={themeOption.id}
-                          onClick={() => onThemeChange(themeOption.id)}
-                          className="cursor-pointer overflow-hidden rounded-xl border border-[var(--ui-border)] bg-[var(--vault-card-bg)] transition-colors hover:bg-[var(--ui-muted)]/60"
-                        >
-                          <div className="flex min-h-20 items-center justify-center gap-3 px-4 pt-3.5 pb-1">
-                            {(["light", "dark"] as const).map((mode) => {
-                              const isPicked = mode === "light" ? isLightActive : isDarkActive;
-                              return (
+                    <section aria-labelledby="settings-themes-heading">
+                      <h3
+                        id="settings-themes-heading"
+                        className="mb-3 text-sm font-semibold text-[var(--ui-foreground)]"
+                      >
+                        Themes
+                      </h3>
+                      <div className="grid w-full grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        {THEME_OPTIONS.map((themeOption) => {
+                          const isLightActive = lightTheme === themeOption.id;
+                          const isDarkActive = darkTheme === themeOption.id;
+                          return (
+                            <div
+                              key={themeOption.id}
+                              onClick={() => onThemeChange(themeOption.id)}
+                              className="cursor-pointer overflow-hidden rounded-xl border border-[var(--ui-border)] bg-[var(--vault-card-bg)] transition-colors hover:bg-[var(--ui-muted)]/60"
+                            >
+                              <div className="flex min-h-20 items-center justify-center gap-3 px-4 pt-3.5 pb-1">
+                                {(["light", "dark"] as const).map((mode) => {
+                                  const isPicked = mode === "light" ? isLightActive : isDarkActive;
+                                  return (
+                                    <Button
+                                      key={mode}
+                                      aria-label={
+                                        mode === "light"
+                                          ? `Use ${themeOption.label} light mode`
+                                          : `Use ${themeOption.label} dark mode`
+                                      }
+                                      aria-pressed={isPicked}
+                                      onClick={(event) => {
+                                        event.stopPropagation();
+                                        if (mode === "light") {
+                                          onLightThemeChange(themeOption.id);
+                                        } else {
+                                          onDarkThemeChange(themeOption.id);
+                                        }
+                                      }}
+                                      className={cn(
+                                        "relative flex size-[68px] shrink-0 items-center justify-center rounded-full border-0 bg-transparent p-1.5 shadow-none transition-transform hover:scale-105 hover:bg-transparent",
+                                        isPicked && "hover:scale-100",
+                                      )}
+                                    >
+                                      <ThemeOrb palette={themeOption.previews[mode]} mode={mode} />
+                                      {isPicked ? (
+                                        <>
+                                          <span
+                                            aria-hidden="true"
+                                            className="pointer-events-none absolute inset-0 rounded-full"
+                                            style={{
+                                              boxShadow: "inset 0 0 0 2px var(--vault-ring)",
+                                            }}
+                                          />
+                                          <span
+                                            aria-hidden="true"
+                                            className="pointer-events-none absolute right-0.5 bottom-0.5 flex size-5 items-center justify-center rounded-full border border-[var(--ui-border)] bg-[var(--vault-surface-bg)] text-[var(--ui-foreground)] shadow-sm"
+                                          >
+                                            {mode === "light" ? (
+                                              <SunIcon className="size-3" />
+                                            ) : (
+                                              <MoonIcon className="size-3" />
+                                            )}
+                                          </span>
+                                        </>
+                                      ) : null}
+                                    </Button>
+                                  );
+                                })}
+                              </div>
+
+                              <div className="flex items-center px-3.5 pt-1.5 pb-3">
                                 <Button
-                                  key={mode}
-                                  aria-label={
-                                    mode === "light"
-                                      ? `Use ${themeOption.label} light mode`
-                                      : `Use ${themeOption.label} dark mode`
-                                  }
-                                  aria-pressed={isPicked}
                                   onClick={(event) => {
                                     event.stopPropagation();
-                                    if (mode === "light") {
-                                      onLightThemeChange(themeOption.id);
-                                    } else {
-                                      onDarkThemeChange(themeOption.id);
-                                    }
+                                    onThemeChange(themeOption.id);
                                   }}
-                                  className={cn(
-                                    "relative flex size-[68px] shrink-0 items-center justify-center rounded-full border-0 bg-transparent p-1.5 shadow-none transition-transform hover:scale-105 hover:bg-transparent",
-                                    isPicked && "hover:scale-100",
-                                  )}
+                                  className="h-auto border-0 bg-transparent px-0 py-0 text-sm font-medium text-[var(--ui-foreground)] shadow-none hover:bg-transparent"
                                 >
-                                  <ThemeOrb palette={themeOption.previews[mode]} mode={mode} />
-                                  {isPicked ? (
-                                    <>
-                                      <span
-                                        aria-hidden="true"
-                                        className="pointer-events-none absolute inset-0 rounded-full"
-                                        style={{
-                                          boxShadow: "inset 0 0 0 2px var(--vault-ring)",
-                                        }}
-                                      />
-                                      <span
-                                        aria-hidden="true"
-                                        className="pointer-events-none absolute right-0.5 bottom-0.5 flex size-5 items-center justify-center rounded-full border border-[var(--ui-border)] bg-[var(--vault-surface-bg)] text-[var(--ui-foreground)] shadow-sm"
-                                      >
-                                        {mode === "light" ? (
-                                          <SunIcon className="size-3" />
-                                        ) : (
-                                          <MoonIcon className="size-3" />
-                                        )}
-                                      </span>
-                                    </>
-                                  ) : null}
+                                  {themeOption.label}
                                 </Button>
-                              );
-                            })}
-                          </div>
-
-                          <div className="flex items-center px-3.5 pt-1.5 pb-3">
-                            <Button
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                onThemeChange(themeOption.id);
-                              }}
-                              className="h-auto border-0 bg-transparent px-0 py-0 text-sm font-medium text-[var(--ui-foreground)] shadow-none hover:bg-transparent"
-                            >
-                              {themeOption.label}
-                            </Button>
-                          </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  </>
+                ) : (
+                  KEYBINDING_CATEGORIES.map((category) => {
+                    const bindings = APP_KEYBINDINGS.filter(
+                      (binding) => binding.category === category,
+                    );
+                    if (bindings.length === 0) return null;
+                    return (
+                      <section
+                        key={category}
+                        aria-labelledby={`settings-keybindings-${category.toLowerCase()}`}
+                      >
+                        <h3
+                          id={`settings-keybindings-${category.toLowerCase()}`}
+                          className="mb-3 text-sm font-semibold text-[var(--ui-foreground)]"
+                        >
+                          {category}
+                        </h3>
+                        <div className="divide-y divide-[var(--ui-border)] overflow-hidden rounded-xl border border-[var(--ui-border)] bg-[var(--vault-card-bg)]">
+                          {bindings.map((binding) => {
+                            const keyParts = formatKeybindingParts(binding.shortcut);
+                            return (
+                              <div
+                                key={binding.id}
+                                className="flex items-center justify-between gap-4 px-4 py-3"
+                              >
+                                <div className="min-w-0">
+                                  <div className="text-sm font-medium text-[var(--ui-foreground)]">
+                                    {binding.label}
+                                  </div>
+                                  <div className="text-xs text-[var(--ui-muted-foreground)]">
+                                    {binding.description}
+                                  </div>
+                                </div>
+                                <div className="flex shrink-0 items-center gap-1">
+                                  {keyParts.map((part) => (
+                                    <kbd
+                                      key={part}
+                                      className="inline-flex min-w-6 items-center justify-center rounded-md border border-[var(--ui-border)] bg-[var(--vault-surface-bg)] px-1.5 py-0.5 font-mono text-xs font-medium text-[var(--ui-foreground)]"
+                                    >
+                                      {part}
+                                    </kbd>
+                                  ))}
+                                </div>
+                              </div>
+                            );
+                          })}
                         </div>
-                      );
-                    })}
-                  </div>
-                </section>
+                      </section>
+                    );
+                  })
+                )}
               </div>
             </div>
           </div>

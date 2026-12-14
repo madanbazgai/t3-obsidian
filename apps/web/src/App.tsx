@@ -1,5 +1,6 @@
 "use client";
 
+import type { VaultTreeNode } from "@t3-obsidian/contracts";
 import {
   RegistryProvider,
   useAtom,
@@ -10,15 +11,10 @@ import {
 import { Button } from "@ui-sdk/react/button";
 import { createDialogController } from "@ui-sdk/react/dialog";
 import { createMenuController } from "@ui-sdk/react/menu";
-import {
-  Resizable,
-  ResizableHandle,
-  ResizablePanel,
-  createResizableController,
-} from "@ui-sdk/react/resizable";
-import * as Exit from "effect/Exit";
-import { PanelLeftOpenIcon } from "lucide-react";
+import { Resizable, ResizableHandle, ResizablePanel } from "@ui-sdk/react/resizable";
+import { PanelLeftCloseIcon, PanelLeftOpenIcon, XIcon } from "lucide-react";
 import { useRef, useState } from "react";
+import { cn } from "./lib/cn.ts";
 import { MarkdownPreview } from "./components/MarkdownPreview.tsx";
 import { QuickSwitcherDialog } from "./components/QuickSwitcherDialog.tsx";
 import { SettingsDialog } from "./components/SettingsDialog.tsx";
@@ -33,15 +29,58 @@ import {
   type VaultContextTarget,
 } from "./components/VaultContextMenu.tsx";
 import { VaultSidebar } from "./components/VaultSidebar.tsx";
+import {
+  dirnameVaultPath,
+  ensureMarkdownFilename,
+  hasTreePath,
+  joinVaultPath,
+  validateClientEntryName,
+} from "./lib/vaultTree.ts";
 import { defaultAppearanceStore, type AppearanceStore } from "./state/appearanceAtoms.ts";
-import { defaultVaultStore, formatAsyncError, type VaultStore } from "./state/vaultAtoms.ts";
-
-const SIDEBAR_PANEL_ID = "vault-sidebar";
+import {
+  SIDEBAR_PANEL_ID,
+  defaultVaultStore,
+  formatAsyncError,
+  type VaultStore,
+} from "./state/vaultAtoms.ts";
 
 function copyToClipboard(text: string): void {
   if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
     void navigator.clipboard.writeText(text).catch(() => {});
   }
+}
+
+function validateNamePrompt(
+  prompt: NamePromptState,
+  trimmedValue: string,
+  tree: readonly VaultTreeNode[],
+): string | null {
+  const nameError = validateClientEntryName(trimmedValue);
+  if (nameError) return nameError;
+
+  if (prompt.kind === "new-file") {
+    const targetPath = joinVaultPath(prompt.parentFolder, ensureMarkdownFilename(trimmedValue));
+    if (hasTreePath(tree, targetPath)) {
+      return `File already exists: ${targetPath}`;
+    }
+    return null;
+  }
+
+  if (prompt.kind === "new-folder") {
+    const targetPath = joinVaultPath(prompt.parentFolder, trimmedValue);
+    if (hasTreePath(tree, targetPath)) {
+      return `Folder already exists: ${targetPath}`;
+    }
+    return null;
+  }
+
+  const targetName =
+    prompt.entryType === "file" ? ensureMarkdownFilename(trimmedValue) : trimmedValue;
+  const targetPath = joinVaultPath(dirnameVaultPath(prompt.path), targetName);
+  if (targetPath !== prompt.path && hasTreePath(tree, targetPath)) {
+    return `Target already exists: ${targetPath}`;
+  }
+  return null;
 }
 
 function VaultShell({
@@ -52,12 +91,11 @@ function VaultShell({
   readonly appearanceStore: AppearanceStore;
 }) {
   useAtomMount(store.vaultEventsAtom);
-  useAtomMount(store.quickOpenShortcutAtom);
+  useAtomMount(store.keybindingsAtom);
   useAtomMount(appearanceStore.appearanceSyncAtom);
   useAtomMount(appearanceStore.systemAppearanceListenerAtom);
 
   const treeResult = useAtomValue(store.treeAtom);
-  const vaultName = useAtomValue(store.vaultNameAtom);
   const tree = useAtomValue(store.treeNodesAtom);
   const files = useAtomValue(store.filesAtom);
   const filePathSet = useAtomValue(store.filePathSetAtom);
@@ -68,8 +106,10 @@ function VaultShell({
   const expandedFolders = useAtomValue(store.expandedFoldersAtom);
   const setExpandedFolders = useAtomSet(store.customExpandedFoldersAtom);
   const [sidebarCollapsed, setSidebarCollapsed] = useAtom(store.sidebarCollapsedAtom);
+  const toggleSidebar = useAtomSet(store.toggleSidebarAtom);
   const [quickOpen, setQuickOpen] = useAtom(store.quickOpenAtom);
   const [settingsOpen, setSettingsOpen] = useAtom(store.settingsOpenAtom);
+  const [namePrompt, setNamePrompt] = useAtom(store.namePromptAtom);
   const selectFileInStore = useAtomSet(store.selectFileAtom);
   const prefetchNote = useAtomSet(store.prefetchNoteAtom);
   const refreshVault = useAtomSet(store.refreshVaultAtom);
@@ -84,16 +124,16 @@ function VaultShell({
   const setDarkTheme = useAtomSet(appearanceStore.setDarkThemeAtom);
   const setThemeForBoth = useAtomSet(appearanceStore.setThemeForBothAtom);
 
-  const createFile = useAtomSet(store.createFileAtom, { mode: "promiseExit" });
-  const createFolder = useAtomSet(store.createFolderAtom, { mode: "promiseExit" });
-  const renameEntry = useAtomSet(store.renameEntryAtom, { mode: "promiseExit" });
-  const duplicateFile = useAtomSet(store.duplicateFileAtom, { mode: "promiseExit" });
-  const deleteEntry = useAtomSet(store.deleteEntryAtom, { mode: "promiseExit" });
+  const mutationError = useAtomValue(store.mutationErrorAtom);
+  const clearMutationError = useAtomSet(store.clearMutationErrorAtom);
+  const createFile = useAtomSet(store.createFileAtom);
+  const createFolder = useAtomSet(store.createFolderAtom);
+  const renameEntry = useAtomSet(store.renameEntryAtom);
+  const duplicateFile = useAtomSet(store.duplicateFileAtom);
+  const deleteEntry = useAtomSet(store.deleteEntryAtom);
 
-  const [resizable] = useState(createResizableController);
   const [contextMenu] = useState(() => createMenuController<VaultContextTarget>());
   const [settingsDialog] = useState(() => createDialogController());
-  const [namePrompt, setNamePrompt] = useState<NamePromptState | null>(null);
   const [deletePrompt, setDeletePrompt] = useState<DeletePromptState | null>(null);
   const mainRef = useRef<HTMLElement>(null);
 
@@ -112,14 +152,8 @@ function VaultShell({
     }
   }
 
-  function handleCollapseSidebar() {
-    resizable.collapse(SIDEBAR_PANEL_ID);
-    setSidebarCollapsed(true);
-  }
-
-  function handleExpandSidebar() {
-    resizable.expand(SIDEBAR_PANEL_ID);
-    setSidebarCollapsed(false);
+  function handleToggleSidebar() {
+    toggleSidebar(undefined);
   }
 
   function handleContextAction(action: VaultContextAction, target: VaultContextTarget) {
@@ -138,7 +172,7 @@ function VaultShell({
       }
       case "duplicate": {
         if (target.kind === "file") {
-          void duplicateFile(target.path);
+          duplicateFile(target.path);
         }
         return;
       }
@@ -189,109 +223,126 @@ function VaultShell({
     }
   }
 
-  async function handleSubmitNamePrompt(
-    prompt: NamePromptState,
-    value: string,
-  ): Promise<string | null> {
+  function handleSubmitNamePrompt(prompt: NamePromptState, value: string): string | null {
+    const validationError = validateNamePrompt(prompt, value, tree);
+    if (validationError) return validationError;
+
+    setNamePrompt(null);
+
     if (prompt.kind === "new-file") {
-      const exit = await createFile({ parentFolder: prompt.parentFolder, name: value });
-      if (Exit.isFailure(exit)) return formatAsyncError(exit.cause);
-      setNamePrompt(null);
+      createFile({ parentFolder: prompt.parentFolder, name: value });
       return null;
     }
     if (prompt.kind === "new-folder") {
-      const exit = await createFolder({ parentFolder: prompt.parentFolder, name: value });
-      if (Exit.isFailure(exit)) return formatAsyncError(exit.cause);
-      setNamePrompt(null);
+      createFolder({ parentFolder: prompt.parentFolder, name: value });
       return null;
     }
-    const exit = await renameEntry({ path: prompt.path, newName: value });
-    if (Exit.isFailure(exit)) return formatAsyncError(exit.cause);
-    setNamePrompt(null);
+
+    const targetName = prompt.entryType === "file" ? ensureMarkdownFilename(value) : value;
+    const targetPath = joinVaultPath(dirnameVaultPath(prompt.path), targetName);
+    if (targetPath === prompt.path) {
+      return null;
+    }
+    renameEntry({ path: prompt.path, newName: value });
     return null;
   }
 
-  async function handleConfirmDelete(prompt: DeletePromptState): Promise<void> {
-    await deleteEntry(prompt.path);
+  function handleConfirmDelete(prompt: DeletePromptState): void {
+    deleteEntry(prompt.path);
   }
 
   return (
     <>
+      <Button
+        aria-label={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
+        onClick={handleToggleSidebar}
+        className={cn(
+          "fixed top-3 left-3 z-20 h-7 w-7 border-0 p-0 shadow-none transition-colors",
+          sidebarCollapsed
+            ? "bg-[var(--vault-sidebar-bg)] text-[var(--ui-muted-foreground)] shadow-sm hover:bg-[var(--ui-muted)] hover:text-[var(--ui-foreground)]"
+            : "bg-transparent text-white/90 hover:bg-white/15 hover:text-white",
+        )}
+      >
+        {sidebarCollapsed ? (
+          <PanelLeftOpenIcon className="size-4" aria-hidden="true" />
+        ) : (
+          <PanelLeftCloseIcon className="size-4" aria-hidden="true" />
+        )}
+      </Button>
+
+      <Resizable
+        autoSaveId="t3-obsidian-sidebar"
+        controller={store.sidebarResizable}
+        onLayoutChange={() => {
+          const collapsed = store.sidebarResizable.isCollapsed(SIDEBAR_PANEL_ID);
+          if (collapsed !== sidebarCollapsed) {
+            setSidebarCollapsed(collapsed);
+          }
+        }}
+        className="vault-resizable h-full w-full bg-[var(--vault-surface-bg)]"
+      >
+        <ResizablePanel
+          id={SIDEBAR_PANEL_ID}
+          defaultSize="240px"
+          minSize="180px"
+          maxSize="440px"
+          collapsible
+        >
+          <VaultSidebar
+            tree={tree}
+            items={treeItems}
+            filePathSet={filePathSet}
+            activePath={activePath}
+            expandedFolders={expandedFolders}
+            settingsDialog={settingsDialog}
+            refreshing={treeResult.waiting}
+            contextMenu={contextMenu}
+            onExpandedChange={setExpandedFolders}
+            onSelectFile={selectFile}
+            onPrefetchFile={prefetchNote}
+            onRefreshVault={() => refreshVault(undefined)}
+          />
+        </ResizablePanel>
+
+        <ResizableHandle aria-label="Resize sidebar" className="vault-resize-handle" />
+
+        <ResizablePanel id="vault-content" minSize={40}>
+          <main ref={mainRef} className="relative h-full min-h-0 min-w-0 overflow-y-auto">
+            {mutationError ? (
+              <div
+                role="alert"
+                className="mx-auto mt-4 flex max-w-[660px] items-center justify-between gap-3 rounded-md border border-[var(--ui-destructive)]/30 bg-[var(--ui-destructive)]/10 px-3.5 py-2 text-xs text-[var(--ui-destructive)]"
+              >
+                <span>{mutationError}</span>
+                <Button
+                  aria-label="Dismiss error"
+                  onClick={() => clearMutationError(undefined)}
+                  className="h-6 w-6 shrink-0 border-0 bg-transparent p-0 text-[var(--ui-destructive)] shadow-none hover:bg-[var(--ui-destructive)]/15"
+                >
+                  <XIcon className="size-3.5" aria-hidden="true" />
+                </Button>
+              </div>
+            ) : null}
+
+            <MarkdownPreview
+              note={displayedNote}
+              loading={loadingInitial}
+              error={error}
+              files={files}
+              onOpenNote={selectFile}
+              onPrefetchNote={prefetchNote}
+            />
+          </main>
+        </ResizablePanel>
+      </Resizable>
+
       <QuickSwitcherDialog
         open={quickOpen}
         files={files}
         onOpenChange={setQuickOpen}
         onSelectFile={selectFile}
         onPrefetchFile={prefetchNote}
-      >
-        {(quickOpenTrigger) => (
-          <Resizable
-            autoSaveId="t3-obsidian-sidebar"
-            controller={resizable}
-            onLayoutChange={() => {
-              const collapsed = resizable.isCollapsed(SIDEBAR_PANEL_ID);
-              if (collapsed !== sidebarCollapsed) {
-                setSidebarCollapsed(collapsed);
-              }
-            }}
-            className="vault-resizable h-full w-full bg-[var(--vault-surface-bg)]"
-          >
-            <ResizablePanel
-              id={SIDEBAR_PANEL_ID}
-              defaultSize="240px"
-              minSize="180px"
-              maxSize="440px"
-              collapsible
-            >
-              <VaultSidebar
-                vaultName={vaultName}
-                tree={tree}
-                items={treeItems}
-                filePathSet={filePathSet}
-                activePath={activePath}
-                expandedFolders={expandedFolders}
-                quickOpenTrigger={quickOpenTrigger}
-                settingsDialog={settingsDialog}
-                refreshing={treeResult.waiting}
-                contextMenu={contextMenu}
-                onExpandedChange={setExpandedFolders}
-                onSelectFile={selectFile}
-                onPrefetchFile={prefetchNote}
-                onCollapse={handleCollapseSidebar}
-                onRefreshVault={() => refreshVault(undefined)}
-              />
-            </ResizablePanel>
-
-            <ResizableHandle aria-label="Resize sidebar" className="vault-resize-handle" />
-
-            <ResizablePanel id="vault-content" minSize={40}>
-              <main ref={mainRef} className="relative h-full min-h-0 min-w-0 overflow-y-auto">
-                {sidebarCollapsed ? (
-                  <div className="fixed top-3 left-3 z-10 flex items-center gap-1">
-                    <Button
-                      aria-label="Show sidebar"
-                      onClick={handleExpandSidebar}
-                      className="h-7 w-7 bg-[var(--vault-sidebar-bg)] p-0 text-[var(--ui-muted-foreground)] shadow-sm hover:text-[var(--ui-foreground)]"
-                    >
-                      <PanelLeftOpenIcon className="size-3.5" aria-hidden="true" />
-                    </Button>
-                    {quickOpenTrigger}
-                  </div>
-                ) : null}
-
-                <MarkdownPreview
-                  note={displayedNote}
-                  loading={loadingInitial}
-                  error={error}
-                  files={files}
-                  onOpenNote={selectFile}
-                  onPrefetchNote={prefetchNote}
-                />
-              </main>
-            </ResizablePanel>
-          </Resizable>
-        )}
-      </QuickSwitcherDialog>
+      />
 
       <SettingsDialog
         controller={settingsDialog}

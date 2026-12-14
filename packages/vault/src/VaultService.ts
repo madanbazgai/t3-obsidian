@@ -96,6 +96,7 @@ function assertNoSymlinksInDirectory(dirPath: string): Effect.Effect<void, Vault
         }),
     });
 
+    const subdirs: string[] = [];
     for (const entry of entries) {
       if (entry.isSymbolicLink()) {
         return yield* new VaultError({
@@ -104,8 +105,12 @@ function assertNoSymlinksInDirectory(dirPath: string): Effect.Effect<void, Vault
         });
       }
       if (entry.isDirectory()) {
-        yield* assertNoSymlinksInDirectory(NodePath.join(dirPath, entry.name));
+        subdirs.push(NodePath.join(dirPath, entry.name));
       }
+    }
+
+    if (subdirs.length > 0) {
+      yield* Effect.forEach(subdirs, assertNoSymlinksInDirectory, { concurrency: 16 });
     }
   });
 }
@@ -124,7 +129,11 @@ function walkDirectory(
         }),
     });
 
-    const folders: VaultTreeNode[] = [];
+    const subdirs: Array<{
+      readonly fullPath: string;
+      readonly relativePath: string;
+      readonly name: string;
+    }> = [];
     const files: VaultTreeNode[] = [];
     let fileCount = 0;
 
@@ -137,14 +146,7 @@ function walkDirectory(
       const entryRelative = joinRelative(relativeDir, entry.name);
 
       if (entry.isDirectory()) {
-        const nested = yield* walkDirectory(fullEntryPath, entryRelative);
-        fileCount += nested.fileCount;
-        folders.push({
-          type: "folder",
-          path: entryRelative,
-          name: entry.name,
-          children: nested.nodes,
-        });
+        subdirs.push({ fullPath: fullEntryPath, relativePath: entryRelative, name: entry.name });
       } else if (entry.isFile() && isMarkdownFilename(entry.name)) {
         fileCount += 1;
         files.push({
@@ -157,11 +159,54 @@ function walkDirectory(
       }
     }
 
+    const nestedFolders = yield* Effect.forEach(
+      subdirs,
+      (subdir) =>
+        walkDirectory(subdir.fullPath, subdir.relativePath).pipe(
+          Effect.map((nested) => ({
+            node: {
+              type: "folder" as const,
+              path: subdir.relativePath,
+              name: subdir.name,
+              children: nested.nodes,
+            },
+            fileCount: nested.fileCount,
+          })),
+        ),
+      { concurrency: 16 },
+    );
+
+    const folders: VaultTreeNode[] = [];
+    for (const nested of nestedFolders) {
+      fileCount += nested.fileCount;
+      folders.push(nested.node);
+    }
+
     folders.sort((a, b) => collator.compare(a.name, b.name));
     files.sort((a, b) => collator.compare(a.name, b.name));
 
     return { nodes: [...folders, ...files], fileCount };
   });
+}
+
+function buildNoteDocument(relativePath: string, bytes: Buffer, updatedAt: string): NoteDocument {
+  const rawContent = bytes.toString("utf8");
+  const revision = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+  const { frontmatter, body } = parseFrontmatter(rawContent);
+  const name = NodePath.posix.basename(relativePath);
+  const folder = NodePath.posix.dirname(relativePath);
+
+  return {
+    path: relativePath,
+    name,
+    displayName: stripMarkdownExtension(name),
+    folder: folder === "." ? "" : folder,
+    content: body,
+    rawContent,
+    frontmatter,
+    revision,
+    updatedAt,
+  };
 }
 
 const make = Effect.gen(function* () {
@@ -237,23 +282,7 @@ const make = Effect.gen(function* () {
         }),
     });
 
-    const rawContent = bytes.toString("utf8");
-    const revision = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
-    const { frontmatter, body } = parseFrontmatter(rawContent);
-    const name = NodePath.posix.basename(relativePath);
-    const folder = NodePath.posix.dirname(relativePath);
-
-    return {
-      path: relativePath,
-      name,
-      displayName: stripMarkdownExtension(name),
-      folder: folder === "." ? "" : folder,
-      content: body,
-      rawContent,
-      frontmatter,
-      revision,
-      updatedAt: fileStat.mtime.toISOString(),
-    };
+    return buildNoteDocument(relativePath, bytes, fileStat.mtime.toISOString());
   });
 
   const createFile = Effect.fn("VaultService.createFile")(function* (input: CreateFileRequest) {
@@ -264,10 +293,10 @@ const make = Effect.gen(function* () {
     const targetRelative = joinRelative(parent.relativePath, fileName);
     const targetAbsolute = NodePath.join(parent.absolutePath, fileName);
     const content = input.content ?? `# ${displayName}\n`;
+    const bytes = Buffer.from(content, "utf8");
 
     yield* Effect.tryPromise({
-      try: () =>
-        NodeFsPromises.writeFile(targetAbsolute, content, { encoding: "utf8", flag: "wx" }),
+      try: () => NodeFsPromises.writeFile(targetAbsolute, bytes, { flag: "wx" }),
       catch: (error) => {
         const code = (error as NodeJS.ErrnoException).code;
         if (code === "EEXIST") {
@@ -285,7 +314,12 @@ const make = Effect.gen(function* () {
       },
     });
 
-    return yield* readNote(targetRelative);
+    const updatedAt = yield* Effect.tryPromise({
+      try: () => NodeFsPromises.stat(targetAbsolute).then((info) => info.mtime.toISOString()),
+      catch: () => new Date().toISOString(),
+    }).pipe(Effect.orElseSucceed(() => new Date().toISOString()));
+
+    return buildNoteDocument(targetRelative, bytes, updatedAt);
   });
 
   const createFolder = Effect.fn("VaultService.createFolder")(function* (
@@ -430,7 +464,13 @@ const make = Effect.gen(function* () {
       );
 
       if (written) {
-        return yield* readNote(candidateRelative);
+        const updatedAt = yield* Effect.tryPromise({
+          try: () =>
+            NodeFsPromises.stat(candidateAbsolute).then((info) => info.mtime.toISOString()),
+          catch: () => new Date().toISOString(),
+        }).pipe(Effect.orElseSucceed(() => new Date().toISOString()));
+
+        return buildNoteDocument(candidateRelative, bytes, updatedAt);
       }
     }
 

@@ -1,4 +1,11 @@
-import type { NoteDocument, VaultTreeNode, VaultTreeResponse } from "@t3-obsidian/contracts";
+import type {
+  CreateFileRequest,
+  DeleteEntryResponse,
+  NoteDocument,
+  VaultEvent,
+  VaultTreeNode,
+  VaultTreeResponse,
+} from "@t3-obsidian/contracts";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createAgent } from "@ui-sdk/react/agent";
@@ -114,21 +121,34 @@ function makeInitialNotes(): Record<string, NoteDocument> {
 }
 
 function createFixtureStore(options?: {
+  readonly onFetchTree?: () => void;
   readonly onFetchNote?: (
     path: string,
     doc: NoteDocument,
   ) => Effect.Effect<NoteDocument, VaultClient.VaultRequestError>;
+  readonly onCreateFile?: (
+    input: CreateFileRequest,
+    defaultCreate: () => NoteDocument,
+  ) => Effect.Effect<NoteDocument, VaultClient.VaultRequestError>;
+  readonly onDeleteEntry?: (
+    entryPath: string,
+    defaultDelete: () => DeleteEntryResponse,
+  ) => Effect.Effect<DeleteEntryResponse, VaultClient.VaultRequestError>;
+  readonly onSubscribe?: (emit: (event: VaultEvent) => void) => void;
 }) {
   const notes = makeInitialNotes();
   const extraFolders: string[] = [];
 
   const layer = Layer.succeed(VaultClient.VaultClient, {
-    fetchTree: Effect.sync((): VaultTreeResponse => ({
-      vaultName: "Notes",
-      fileCount: Object.keys(notes).length,
-      generatedAt: "2026-12-14T00:00:00.000Z",
-      tree: buildTree(notes, extraFolders),
-    })),
+    fetchTree: Effect.sync((): VaultTreeResponse => {
+      options?.onFetchTree?.();
+      return {
+        vaultName: "Notes",
+        fileCount: Object.keys(notes).length,
+        generatedAt: "2026-12-14T00:00:00.000Z",
+        tree: buildTree(notes, extraFolders),
+      };
+    }),
     fetchNote: (notePath) => {
       const found = notes[notePath];
       if (!found) {
@@ -142,8 +162,8 @@ function createFixtureStore(options?: {
       }
       return options?.onFetchNote ? options.onFetchNote(notePath, found) : Effect.succeed(found);
     },
-    createFile: (input) =>
-      Effect.sync(() => {
+    createFile: (input) => {
+      const defaultCreate = (): NoteDocument => {
         const fileName = input.name.endsWith(".md") ? input.name : `${input.name}.md`;
         const displayName = fileName.slice(0, -3);
         const fullPath = input.parentFolder ? `${input.parentFolder}/${fileName}` : fileName;
@@ -160,7 +180,11 @@ function createFixtureStore(options?: {
         };
         notes[fullPath] = doc;
         return doc;
-      }),
+      };
+      return options?.onCreateFile
+        ? options.onCreateFile(input, defaultCreate)
+        : Effect.sync(defaultCreate);
+    },
     createFolder: (input) =>
       Effect.sync(() => {
         const fullPath = input.parentFolder ? `${input.parentFolder}/${input.name}` : input.name;
@@ -196,8 +220,8 @@ function createFixtureStore(options?: {
         notes[copyPath] = copy;
         return copy;
       }),
-    deleteEntry: (entryPath) =>
-      Effect.sync(() => {
+    deleteEntry: (entryPath) => {
+      const defaultDelete = (): DeleteEntryResponse => {
         if (notes[entryPath]) {
           delete notes[entryPath];
           return { deletedPath: entryPath, type: "file" as const };
@@ -207,8 +231,15 @@ function createFixtureStore(options?: {
           if (key.startsWith(prefix)) delete notes[key];
         }
         return { deletedPath: entryPath, type: "folder" as const };
-      }),
-    subscribe: () => () => {},
+      };
+      return options?.onDeleteEntry
+        ? options.onDeleteEntry(entryPath, defaultDelete)
+        : Effect.sync(defaultDelete);
+    },
+    subscribe: (onEvent) => {
+      options?.onSubscribe?.(onEvent);
+      return () => {};
+    },
   });
 
   return createVaultStore(layer);
@@ -258,10 +289,10 @@ describe("App", () => {
     const labels = components.map((entry) => entry.label);
     expect(labels).toContain("File explorer");
     expect(labels).toContain("Hide sidebar");
-    expect(labels).toContain("Quick open");
     expect(labels).toContain("Resize sidebar");
     expect(labels).toContain("Settings");
     expect(labels).toContain("Check for updates");
+    expect(screen.queryByRole("button", { name: "Quick open" })).toBeNull();
 
     const selectResult = await agent.act({
       steps: [{ ref: "File explorer", action: "setValue", args: ["Ideas"] }],
@@ -419,5 +450,243 @@ describe("App", () => {
     await waitFor(() => {
       expect(screen.queryByRole("heading", { name: "Color scheme" })).toBeNull();
     });
+  });
+
+  it("updates tree and preview immediately on create and delete without extra fetches or self-echo refreshes", async () => {
+    const user = userEvent.setup();
+    window.location.hash = "";
+    let fetchTreeCount = 0;
+    const fetchedNotes: string[] = [];
+    let emitVaultEvent: ((event: VaultEvent) => void) | undefined;
+    let releaseCreate: (() => void) | undefined;
+    let releaseDelete: (() => void) | undefined;
+
+    const store = createFixtureStore({
+      onFetchTree: () => {
+        fetchTreeCount += 1;
+      },
+      onFetchNote: (notePath, found) => {
+        fetchedNotes.push(notePath);
+        return Effect.succeed(found);
+      },
+      onCreateFile: (_input, defaultCreate) =>
+        Effect.promise(
+          () =>
+            new Promise<NoteDocument>((resolve) => {
+              releaseCreate = () => resolve(defaultCreate());
+            }),
+        ),
+      onDeleteEntry: (_entryPath, defaultDelete) =>
+        Effect.promise(
+          () =>
+            new Promise<DeleteEntryResponse>((resolve) => {
+              releaseDelete = () => resolve(defaultDelete());
+            }),
+        ),
+      onSubscribe: (emit) => {
+        emitVaultEvent = emit;
+      },
+    });
+
+    render(<App store={store} />);
+    expect(await screen.findByRole("heading", { name: "Workspace Layout" })).toBeTruthy();
+    expect(fetchTreeCount).toBe(1);
+
+    // Create a file inside Architecture: UI updates before the server resolves.
+    fireEvent.contextMenu(screen.getByText("Architecture"));
+    await user.click(await screen.findByRole("menuitem", { name: "New file" }));
+    const nameInput = await screen.findByLabelText("File name");
+    await user.type(nameInput, "Instant Note");
+    await user.click(screen.getByRole("button", { name: "Create" }));
+
+    expect(screen.queryByLabelText("File name")).toBeNull();
+    expect(screen.getByRole("treeitem", { name: "Instant Note" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Instant Note" })).toBeTruthy();
+    expect(fetchTreeCount).toBe(1);
+    expect(fetchedNotes).not.toContain("Architecture/Instant Note.md");
+
+    releaseCreate?.();
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Instant Note" })).toBeTruthy();
+    });
+
+    // Self-echo from fs.watch should not trigger redundant tree or note refetches.
+    emitVaultEvent?.({
+      type: "vault.changed",
+      timestamp: new Date().toISOString(),
+      changedPaths: ["Architecture/Instant Note.md"],
+    });
+    expect(fetchTreeCount).toBe(1);
+    expect(fetchedNotes).not.toContain("Architecture/Instant Note.md");
+
+    // Delete the active file: tree & preview update immediately before server resolves.
+    const createdItem = screen.getByRole("treeitem", { name: "Instant Note" });
+    fireEvent.contextMenu(createdItem.querySelector('[data-slot="tree-label"]') ?? createdItem);
+    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    await user.click(await screen.findByRole("button", { name: "Delete permanently" }));
+
+    expect(screen.queryByRole("treeitem", { name: "Instant Note" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Workspace Layout" })).toBeTruthy();
+    expect(fetchTreeCount).toBe(1);
+
+    releaseDelete?.();
+    emitVaultEvent?.({
+      type: "vault.changed",
+      timestamp: new Date().toISOString(),
+      changedPaths: ["Architecture/Instant Note.md"],
+    });
+    expect(fetchTreeCount).toBe(1);
+
+    // External fs.watch events still refresh the tree.
+    emitVaultEvent?.({
+      type: "vault.changed",
+      timestamp: new Date().toISOString(),
+      changedPaths: ["Ideas.md"],
+    });
+    await waitFor(() => {
+      expect(fetchTreeCount).toBe(2);
+    });
+  });
+
+  it("validates duplicate names locally and rolls back optimistic create and delete on server failure", async () => {
+    const user = userEvent.setup();
+    window.location.hash = "";
+    let createCalls = 0;
+    let rejectCreate: ((err: VaultClient.VaultRequestError) => void) | undefined;
+    let rejectDelete: ((err: VaultClient.VaultRequestError) => void) | undefined;
+
+    const store = createFixtureStore({
+      onCreateFile: () => {
+        createCalls += 1;
+        return Effect.callback<NoteDocument, VaultClient.VaultRequestError>((resume) => {
+          rejectCreate = (err) => resume(Effect.fail(err));
+        });
+      },
+      onDeleteEntry: () =>
+        Effect.callback<DeleteEntryResponse, VaultClient.VaultRequestError>((resume) => {
+          rejectDelete = (err) => resume(Effect.fail(err));
+        }),
+    });
+
+    render(<App store={store} />);
+    expect(await screen.findByRole("heading", { name: "Workspace Layout" })).toBeTruthy();
+
+    // Duplicate name is caught locally with zero server calls.
+    fireEvent.contextMenu(screen.getByText("Architecture"));
+    await user.click(await screen.findByRole("menuitem", { name: "New file" }));
+    const dupInput = await screen.findByLabelText("File name");
+    await user.type(dupInput, "Workspace Layout");
+    await user.click(screen.getByRole("button", { name: "Create" }));
+    expect(
+      await screen.findByText("File already exists: Architecture/Workspace Layout.md"),
+    ).toBeTruthy();
+    expect(createCalls).toBe(0);
+
+    // Valid name applies optimistically, then rolls back cleanly if server fails.
+    await user.clear(dupInput);
+    await user.type(dupInput, "Will Fail");
+    await user.click(screen.getByRole("button", { name: "Create" }));
+
+    expect(screen.getByRole("treeitem", { name: "Will Fail" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Will Fail" })).toBeTruthy();
+    expect(createCalls).toBe(1);
+
+    rejectCreate?.(
+      new VaultClient.VaultRequestError({
+        code: "IO_ERROR",
+        detail: "Disk full",
+        status: 500,
+      }),
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByRole("treeitem", { name: "Will Fail" })).toBeNull();
+    });
+    expect(screen.getByRole("heading", { name: "Workspace Layout" })).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("Disk full");
+
+    // Ensure every mounted control (including the dismiss error button) stays named for agents.
+    const components = agent
+      .snapshot()
+      .filter((entry) => !entry.offPage && entry.component !== "more");
+    for (const entry of components) {
+      expect(entry.label, `${entry.component} ${entry.ref} has no name`).toBeTruthy();
+    }
+
+    await user.click(screen.getByRole("button", { name: "Dismiss error" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // Optimistic delete rolls back cleanly when server rejects.
+    const layoutItem = screen.getByRole("treeitem", { name: "Workspace Layout" });
+    fireEvent.contextMenu(layoutItem.querySelector('[data-slot="tree-label"]') ?? layoutItem);
+    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    await user.click(await screen.findByRole("button", { name: "Delete permanently" }));
+
+    expect(screen.queryByRole("treeitem", { name: "Workspace Layout" })).toBeNull();
+
+    rejectDelete?.(
+      new VaultClient.VaultRequestError({
+        code: "IO_ERROR",
+        detail: "Permission denied",
+        status: 500,
+      }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole("treeitem", { name: "Workspace Layout" })).toBeTruthy();
+    });
+    expect(screen.getByRole("heading", { name: "Workspace Layout" })).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("Permission denied");
+  });
+
+  it("toggles the sidebar with Cmd+B / Ctrl+B, creates a new file with Cmd+N / Ctrl+N, and lists all keybindings in Settings", async () => {
+    const user = userEvent.setup();
+    window.location.hash = "";
+    render(<App store={createFixtureStore()} appearanceStore={createAppearanceStore()} />);
+
+    expect(await screen.findByRole("heading", { name: "Workspace Layout" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Quick open" })).toBeNull();
+    expect(screen.getByText("Obsidian")).toBeTruthy();
+    expect(document.querySelector('[data-stage-art="nightly"]')).toBeTruthy();
+
+    // The top-left toggle button stays mounted in place across open/close transitions.
+    const toggleBtn = screen.getByRole("button", { name: "Hide sidebar" });
+
+    // Control+B collapses the sidebar.
+    await user.keyboard("{Control>}b{/Control}");
+    expect(await screen.findByRole("button", { name: "Show sidebar" })).toBe(toggleBtn);
+
+    // Command+B expands it again.
+    await user.keyboard("{Meta>}b{/Meta}");
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Hide sidebar" })).toBe(toggleBtn);
+    });
+
+    // Control+N opens the New file dialog targeting the active folder (Architecture).
+    await user.keyboard("{Control>}n{/Control}");
+    const fileNameInput = await screen.findByLabelText("File name");
+    await user.type(fileNameInput, "Shortcut Note");
+    await user.click(screen.getByRole("button", { name: "Create" }));
+    expect(await screen.findByRole("heading", { name: "Shortcut Note" })).toBeTruthy();
+    expect(screen.getByRole("treeitem", { name: "Shortcut Note" })).toBeTruthy();
+
+    // Settings -> Keybindings lists every app shortcut cleanly.
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.click(await screen.findByRole("button", { name: "Keybindings" }));
+
+    expect(await screen.findByRole("heading", { name: "Navigation" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Files" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Application" })).toBeTruthy();
+    expect(screen.getByText("Quick open")).toBeTruthy();
+    expect(screen.getByText("Toggle sidebar")).toBeTruthy();
+    expect(screen.getByText("New file")).toBeTruthy();
+    expect(screen.getByText("Open settings")).toBeTruthy();
+
+    const modalComponents = agent
+      .snapshot()
+      .filter((entry) => !entry.offPage && entry.component !== "more");
+    for (const entry of modalComponents) {
+      expect(entry.label, `${entry.component} ${entry.ref} has no name`).toBeTruthy();
+    }
   });
 });

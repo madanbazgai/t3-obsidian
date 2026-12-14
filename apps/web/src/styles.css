@@ -17,6 +17,19 @@
     color-mix(in oklab, #346bf1 18%, transparent)
   );
   --vault-ring: light-dark(#1b4ed8, #346bf1);
+  --stage-night-base-top: oklch(0.283792 0.117327 297.201);
+  --stage-night-base-mid: oklch(0.227147 0.086086 277.99);
+  --stage-night-base-bottom: oklch(0.200528 0.055699 261.216);
+  --stage-night-top: var(--stage-night-base-top);
+  --stage-night-mid: var(--stage-night-base-mid);
+  --stage-night-bottom: var(--stage-night-base-bottom);
+  --stage-night-highlight: oklch(0.707246 0.157418 252.091);
+  --stage-night-secondary: oklch(0.600473 0.182225 277.296);
+  --stage-night-tertiary: oklch(0.62583 0.210886 305.994);
+  --stage-night-line: oklch(0.938794 0.029114 273.103);
+  --stage-night-glow-highlight: oklch(0.553749 0.176543 271.958);
+  --stage-night-glow-secondary: oklch(0.345571 0.117466 273.568);
+  --stage-night-sparkle: oklch(0.880867 0.057747 269.011);
 }
 
 /* Outside any @layer so Lightning CSS light-dark() and @ui-sdk/core/web.css follow the selected scheme. */
@@ -92,6 +105,36 @@ html[data-theme="t3-chat"][data-color-scheme="light"] {
   --ui-primary-foreground: #ffffff;
   --ui-ring: oklch(0.591646 0.217985 0.584);
   --ui-ring-border: oklch(0.591646 0.217985 0.584);
+  --stage-night-top: color-mix(
+    in oklch,
+    oklch(0.760675 0.141361 348.019) 38%,
+    var(--stage-night-base-top)
+  );
+  --stage-night-mid: color-mix(
+    in oklch,
+    oklch(0.588093 0.188832 353.138) 38%,
+    var(--stage-night-base-mid)
+  );
+  --stage-night-bottom: color-mix(
+    in oklch,
+    oklch(0.383959 0.135096 348.656) 38%,
+    var(--stage-night-base-bottom)
+  );
+  --stage-night-highlight: oklch(0.949689 0.034241 339.171);
+  --stage-night-secondary: color-mix(
+    in oklch,
+    oklch(0.763402 0.163836 352.525) 55%,
+    var(--stage-night-mid)
+  );
+  --stage-night-tertiary: color-mix(
+    in oklch,
+    oklch(0.70819 0.180285 311.949) 60%,
+    var(--stage-night-top)
+  );
+  --stage-night-line: color-mix(in oklch, oklch(0.952158 0.034194 336.179) 82%, oklch(1 0 0));
+  --stage-night-glow-highlight: var(--stage-night-highlight);
+  --stage-night-glow-secondary: var(--stage-night-secondary);
+  --stage-night-sparkle: var(--stage-night-line);
 }
 
 html[data-theme="t3-chat"][data-color-scheme="dark"] {
@@ -114,6 +157,36 @@ html[data-theme="t3-chat"][data-color-scheme="dark"] {
   --ui-primary-foreground: oklch(0.964695 0.009139 341.803);
   --ui-ring: oklch(0.591646 0.217985 0.584);
   --ui-ring-border: oklch(0.591646 0.217985 0.584);
+  --stage-night-top: color-mix(
+    in oklch,
+    oklch(0.540689 0.143665 347.587) 38%,
+    var(--stage-night-base-top)
+  );
+  --stage-night-mid: color-mix(
+    in oklch,
+    oklch(0.396586 0.126592 347.6) 38%,
+    var(--stage-night-base-mid)
+  );
+  --stage-night-bottom: color-mix(
+    in oklch,
+    oklch(0.249959 0.079694 340.523) 38%,
+    var(--stage-night-base-bottom)
+  );
+  --stage-night-highlight: oklch(0.921297 0.051708 343.229);
+  --stage-night-secondary: color-mix(
+    in oklch,
+    oklch(0.667398 0.165674 352.549) 55%,
+    var(--stage-night-mid)
+  );
+  --stage-night-tertiary: color-mix(
+    in oklch,
+    oklch(0.609315 0.163722 306.315) 60%,
+    var(--stage-night-top)
+  );
+  --stage-night-line: color-mix(in oklch, oklch(0.945349 0.036045 341.433) 82%, oklch(1 0 0));
+  --stage-night-glow-highlight: var(--stage-night-highlight);
+  --stage-night-glow-secondary: var(--stage-night-secondary);
+  --stage-night-sparkle: var(--stage-night-line);
 }
 
 html,
@@ -129,6 +202,28 @@ body {
   color: var(--ui-foreground);
   font-family: var(--ui-font-sans);
   -webkit-font-smoothing: antialiased;
+}
+
+.vault-nightly-backdrop {
+  mask-image: linear-gradient(to bottom, black 0%, black 55%, transparent 92%);
+  -webkit-mask-image: linear-gradient(to bottom, black 0%, black 55%, transparent 92%);
+}
+
+.vault-nightly-backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    transparent 28%,
+    color-mix(in srgb, var(--vault-sidebar-bg) 10%, transparent) 40%,
+    color-mix(in srgb, var(--vault-sidebar-bg) 30%, transparent) 52%,
+    color-mix(in srgb, var(--vault-sidebar-bg) 58%, transparent) 64%,
+    color-mix(in srgb, var(--vault-sidebar-bg) 82%, transparent) 75%,
+    color-mix(in srgb, var(--vault-sidebar-bg) 96%, transparent) 85%,
+    var(--vault-sidebar-bg) 93%
+  );
 }
 
 .vault-resizable[data-slot="resizable"] {

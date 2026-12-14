@@ -8,6 +8,7 @@ import {
   useAtomValue,
 } from "@effect/atom-react";
 import { Button } from "@ui-sdk/react/button";
+import { createDialogController } from "@ui-sdk/react/dialog";
 import { createMenuController } from "@ui-sdk/react/menu";
 import {
   Resizable,
@@ -20,6 +21,7 @@ import { PanelLeftOpenIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { MarkdownPreview } from "./components/MarkdownPreview.tsx";
 import { QuickSwitcherDialog } from "./components/QuickSwitcherDialog.tsx";
+import { SettingsDialog } from "./components/SettingsDialog.tsx";
 import {
   VaultActionDialogs,
   type DeletePromptState,
@@ -31,6 +33,7 @@ import {
   type VaultContextTarget,
 } from "./components/VaultContextMenu.tsx";
 import { VaultSidebar } from "./components/VaultSidebar.tsx";
+import { defaultAppearanceStore, type AppearanceStore } from "./state/appearanceAtoms.ts";
 import { defaultVaultStore, formatAsyncError, type VaultStore } from "./state/vaultAtoms.ts";
 
 const SIDEBAR_PANEL_ID = "vault-sidebar";
@@ -41,9 +44,17 @@ function copyToClipboard(text: string): void {
   }
 }
 
-function VaultShell({ store }: { readonly store: VaultStore }) {
+function VaultShell({
+  store,
+  appearanceStore,
+}: {
+  readonly store: VaultStore;
+  readonly appearanceStore: AppearanceStore;
+}) {
   useAtomMount(store.vaultEventsAtom);
   useAtomMount(store.quickOpenShortcutAtom);
+  useAtomMount(appearanceStore.appearanceSyncAtom);
+  useAtomMount(appearanceStore.systemAppearanceListenerAtom);
 
   const treeResult = useAtomValue(store.treeAtom);
   const vaultName = useAtomValue(store.vaultNameAtom);
@@ -58,10 +69,20 @@ function VaultShell({ store }: { readonly store: VaultStore }) {
   const setExpandedFolders = useAtomSet(store.customExpandedFoldersAtom);
   const [sidebarCollapsed, setSidebarCollapsed] = useAtom(store.sidebarCollapsedAtom);
   const [quickOpen, setQuickOpen] = useAtom(store.quickOpenAtom);
+  const [settingsOpen, setSettingsOpen] = useAtom(store.settingsOpenAtom);
   const selectFileInStore = useAtomSet(store.selectFileAtom);
   const prefetchNote = useAtomSet(store.prefetchNoteAtom);
+  const refreshVault = useAtomSet(store.refreshVaultAtom);
   const expandAllFolders = useAtomSet(store.expandAllFoldersAtom);
   const collapseAllFolders = useAtomSet(store.collapseAllFoldersAtom);
+
+  const colorScheme = useAtomValue(appearanceStore.colorSchemeAtom);
+  const lightTheme = useAtomValue(appearanceStore.lightThemeAtom);
+  const darkTheme = useAtomValue(appearanceStore.darkThemeAtom);
+  const setColorScheme = useAtomSet(appearanceStore.setColorSchemeAtom);
+  const setLightTheme = useAtomSet(appearanceStore.setLightThemeAtom);
+  const setDarkTheme = useAtomSet(appearanceStore.setDarkThemeAtom);
+  const setThemeForBoth = useAtomSet(appearanceStore.setThemeForBothAtom);
 
   const createFile = useAtomSet(store.createFileAtom, { mode: "promiseExit" });
   const createFolder = useAtomSet(store.createFolderAtom, { mode: "promiseExit" });
@@ -71,6 +92,7 @@ function VaultShell({ store }: { readonly store: VaultStore }) {
 
   const [resizable] = useState(createResizableController);
   const [contextMenu] = useState(() => createMenuController<VaultContextTarget>());
+  const [settingsDialog] = useState(() => createDialogController());
   const [namePrompt, setNamePrompt] = useState<NamePromptState | null>(null);
   const [deletePrompt, setDeletePrompt] = useState<DeletePromptState | null>(null);
   const mainRef = useRef<HTMLElement>(null);
@@ -194,15 +216,15 @@ function VaultShell({ store }: { readonly store: VaultStore }) {
   }
 
   return (
-    <QuickSwitcherDialog
-      open={quickOpen}
-      files={files}
-      onOpenChange={setQuickOpen}
-      onSelectFile={selectFile}
-      onPrefetchFile={prefetchNote}
-    >
-      {(quickOpenTrigger) => (
-        <>
+    <>
+      <QuickSwitcherDialog
+        open={quickOpen}
+        files={files}
+        onOpenChange={setQuickOpen}
+        onSelectFile={selectFile}
+        onPrefetchFile={prefetchNote}
+      >
+        {(quickOpenTrigger) => (
           <Resizable
             autoSaveId="t3-obsidian-sidebar"
             controller={resizable}
@@ -229,11 +251,14 @@ function VaultShell({ store }: { readonly store: VaultStore }) {
                 activePath={activePath}
                 expandedFolders={expandedFolders}
                 quickOpenTrigger={quickOpenTrigger}
+                settingsDialog={settingsDialog}
+                refreshing={treeResult.waiting}
                 contextMenu={contextMenu}
                 onExpandedChange={setExpandedFolders}
                 onSelectFile={selectFile}
                 onPrefetchFile={prefetchNote}
                 onCollapse={handleCollapseSidebar}
+                onRefreshVault={() => refreshVault(undefined)}
               />
             </ResizablePanel>
 
@@ -265,27 +290,46 @@ function VaultShell({ store }: { readonly store: VaultStore }) {
               </main>
             </ResizablePanel>
           </Resizable>
+        )}
+      </QuickSwitcherDialog>
 
-          <VaultContextMenu controller={contextMenu} onAction={handleContextAction} />
+      <SettingsDialog
+        controller={settingsDialog}
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        colorScheme={colorScheme}
+        lightTheme={lightTheme}
+        darkTheme={darkTheme}
+        onColorSchemeChange={setColorScheme}
+        onLightThemeChange={setLightTheme}
+        onDarkThemeChange={setDarkTheme}
+        onThemeChange={setThemeForBoth}
+      />
 
-          <VaultActionDialogs
-            namePrompt={namePrompt}
-            deletePrompt={deletePrompt}
-            onCloseNamePrompt={() => setNamePrompt(null)}
-            onSubmitNamePrompt={handleSubmitNamePrompt}
-            onCloseDeletePrompt={() => setDeletePrompt(null)}
-            onConfirmDelete={handleConfirmDelete}
-          />
-        </>
-      )}
-    </QuickSwitcherDialog>
+      <VaultContextMenu controller={contextMenu} onAction={handleContextAction} />
+
+      <VaultActionDialogs
+        namePrompt={namePrompt}
+        deletePrompt={deletePrompt}
+        onCloseNamePrompt={() => setNamePrompt(null)}
+        onSubmitNamePrompt={handleSubmitNamePrompt}
+        onCloseDeletePrompt={() => setDeletePrompt(null)}
+        onConfirmDelete={handleConfirmDelete}
+      />
+    </>
   );
 }
 
-export function App({ store = defaultVaultStore }: { readonly store?: VaultStore }) {
+export function App({
+  store = defaultVaultStore,
+  appearanceStore = defaultAppearanceStore,
+}: {
+  readonly store?: VaultStore;
+  readonly appearanceStore?: AppearanceStore;
+}) {
   return (
     <RegistryProvider>
-      <VaultShell store={store} />
+      <VaultShell store={store} appearanceStore={appearanceStore} />
     </RegistryProvider>
   );
 }

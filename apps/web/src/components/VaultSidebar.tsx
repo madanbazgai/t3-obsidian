@@ -2,6 +2,7 @@
 
 import type { VaultTreeNode } from "@t3-obsidian/contracts";
 import { Button } from "@ui-sdk/react/button";
+import { DialogTrigger, type DialogController } from "@ui-sdk/react/dialog";
 import { MenuContextTrigger, type MenuController } from "@ui-sdk/react/menu";
 import {
   Tree,
@@ -11,8 +12,16 @@ import {
   TreeItemLabel,
   type TreeItemData,
 } from "@ui-sdk/react/tree";
-import { ChevronDownIcon, FileTextIcon, FolderIcon, PanelLeftCloseIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  FileTextIcon,
+  FolderIcon,
+  PanelLeftCloseIcon,
+  RefreshCwIcon,
+  SettingsIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
+import { cn } from "../lib/cn.ts";
 import type { VaultContextTarget } from "./VaultContextMenu.tsx";
 
 interface VaultSidebarProps {
@@ -23,11 +32,14 @@ interface VaultSidebarProps {
   readonly activePath: string | null;
   readonly expandedFolders: readonly string[];
   readonly quickOpenTrigger: ReactNode;
+  readonly settingsDialog: DialogController;
+  readonly refreshing: boolean;
   readonly contextMenu: MenuController<VaultContextTarget>;
   readonly onExpandedChange: (next: string[]) => void;
   readonly onSelectFile: (path: string) => void;
   readonly onPrefetchFile: (path: string) => void;
   readonly onCollapse: () => void;
+  readonly onRefreshVault: () => void;
 }
 
 function VaultTreeItems({
@@ -101,11 +113,14 @@ export function VaultSidebar({
   activePath,
   expandedFolders,
   quickOpenTrigger,
+  settingsDialog,
+  refreshing,
   contextMenu,
   onExpandedChange,
   onSelectFile,
   onPrefetchFile,
   onCollapse,
+  onRefreshVault,
 }: VaultSidebarProps) {
   return (
     <aside
@@ -173,6 +188,26 @@ export function VaultSidebar({
           </Tree>
         )}
       </MenuContextTrigger>
+
+      <div className="flex shrink-0 items-center justify-between border-t border-[var(--vault-sidebar-border)] px-2.5 py-2">
+        <DialogTrigger
+          controller={settingsDialog}
+          className="flex h-7 w-7 items-center justify-center rounded-md border-0 bg-transparent p-0 text-[var(--ui-muted-foreground)] shadow-none hover:bg-[var(--ui-muted)] hover:text-[var(--ui-foreground)]"
+        >
+          <SettingsIcon className="size-3.5" aria-hidden="true" />
+          <span className="sr-only">Settings</span>
+        </DialogTrigger>
+        <Button
+          aria-label="Check for updates"
+          onClick={onRefreshVault}
+          className="h-7 w-7 border-0 bg-transparent p-0 text-[var(--ui-muted-foreground)] shadow-none hover:bg-[var(--ui-muted)] hover:text-[var(--ui-foreground)]"
+        >
+          <RefreshCwIcon
+            className={cn("size-3.5", refreshing && "animate-spin")}
+            aria-hidden="true"
+          />
+        </Button>
+      </div>
     </aside>
   );
 }

@@ -61,6 +61,7 @@ export function createVaultStore(
   const customExpandedFoldersAtom = Atom.make<readonly string[] | null>(null);
   const sidebarCollapsedAtom = Atom.make(false);
   const quickOpenAtom = Atom.make(false);
+  const settingsOpenAtom = Atom.make(false);
 
   const treeAtom: Atom.Atom<
     AsyncResult.AsyncResult<VaultTreeResponse, VaultClient.VaultRequestError>
@@ -181,7 +182,7 @@ export function createVaultStore(
     }),
   );
 
-  // Capture Cmd+P / Ctrl+P globally via an Atom finalizer so browser print never hijacks it.
+  // Capture Cmd+P / Ctrl+P and Cmd+, / Ctrl+, globally via an Atom finalizer.
   const quickOpenShortcutAtom = Atom.make((get) => {
     if (typeof window === "undefined") return;
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -189,12 +190,24 @@ export function createVaultStore(
         event.preventDefault();
         event.stopPropagation();
         get.registry.set(quickOpenAtom, !get.registry.get(quickOpenAtom));
+      } else if ((event.metaKey || event.ctrlKey) && event.key === ",") {
+        event.preventDefault();
+        event.stopPropagation();
+        get.registry.set(settingsOpenAtom, !get.registry.get(settingsOpenAtom));
       }
     };
     window.addEventListener("keydown", handleKeyDown, { capture: true });
     get.addFinalizer(() => {
       window.removeEventListener("keydown", handleKeyDown, { capture: true });
     });
+  });
+
+  const refreshVaultAtom = Atom.fnSync((_: void, get) => {
+    get.refresh(treeAtom);
+    const active = get(activePathAtom);
+    if (active) {
+      get.refresh(noteByPathAtom(active));
+    }
   });
 
   const prefetchNoteAtom = Atom.fnSync((notePath: string, get) => {
@@ -355,8 +368,10 @@ export function createVaultStore(
     customExpandedFoldersAtom,
     sidebarCollapsedAtom,
     quickOpenAtom,
+    settingsOpenAtom,
     vaultEventsAtom,
     quickOpenShortcutAtom,
+    refreshVaultAtom,
     prefetchNoteAtom,
     selectFileAtom,
     expandAllFoldersAtom,

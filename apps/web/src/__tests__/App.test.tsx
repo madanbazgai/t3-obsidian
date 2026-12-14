@@ -7,6 +7,12 @@ import * as Layer from "effect/Layer";
 import { describe, expect, it, vi } from "vite-plus/test";
 import * as VaultClient from "../api/VaultClient.ts";
 import { App } from "../App.tsx";
+import {
+  COLOR_SCHEME_STORAGE_KEY,
+  DARK_THEME_STORAGE_KEY,
+  LIGHT_THEME_STORAGE_KEY,
+  createAppearanceStore,
+} from "../state/appearanceAtoms.ts";
 import { createVaultStore } from "../state/vaultAtoms.ts";
 
 function buildTree(
@@ -254,6 +260,8 @@ describe("App", () => {
     expect(labels).toContain("Hide sidebar");
     expect(labels).toContain("Quick open");
     expect(labels).toContain("Resize sidebar");
+    expect(labels).toContain("Settings");
+    expect(labels).toContain("Check for updates");
 
     const selectResult = await agent.act({
       steps: [{ ref: "File explorer", action: "setValue", args: ["Ideas"] }],
@@ -355,6 +363,61 @@ describe("App", () => {
 
     await waitFor(() => {
       expect(screen.queryByRole("treeitem", { name: "ADR 001" })).toBeNull();
+    });
+  });
+
+  it("opens Appearance settings from the sidebar footer and switches color scheme and T3 Code / T3 Chat themes", async () => {
+    const user = userEvent.setup();
+    window.location.hash = "";
+    window.localStorage.clear();
+    delete document.documentElement.dataset.colorScheme;
+    delete document.documentElement.dataset.theme;
+
+    const appearanceStore = createAppearanceStore();
+    render(<App store={createFixtureStore()} appearanceStore={appearanceStore} />);
+    expect(await screen.findByRole("heading", { name: "Workspace Layout" })).toBeTruthy();
+
+    expect(document.documentElement.dataset.theme).toBe("t3-code");
+
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    expect(await screen.findByRole("heading", { name: "Color scheme" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Themes" })).toBeTruthy();
+
+    // Only T3 Code and T3 Chat themes are offered, with no extra themes or interface sliders.
+    expect(screen.getByRole("button", { name: "T3 Code" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "T3 Chat" })).toBeTruthy();
+    expect(screen.queryByText("Grove")).toBeNull();
+    expect(screen.queryByText("Ocean")).toBeNull();
+    expect(screen.queryByText("Interface")).toBeNull();
+
+    // Every mounted control inside the open modal stays named for agent inspection.
+    const modalComponents = agent
+      .snapshot()
+      .filter((entry) => !entry.offPage && entry.component !== "more");
+    for (const entry of modalComponents) {
+      expect(entry.label, `${entry.component} ${entry.ref} has no name`).toBeTruthy();
+    }
+
+    await user.click(screen.getByRole("button", { name: "Light" }));
+    expect(document.documentElement.dataset.colorScheme).toBe("light");
+    expect(window.localStorage.getItem(COLOR_SCHEME_STORAGE_KEY)).toBe("light");
+
+    await user.click(screen.getByRole("button", { name: "Use T3 Chat light mode" }));
+    expect(document.documentElement.dataset.theme).toBe("t3-chat");
+    expect(window.localStorage.getItem(LIGHT_THEME_STORAGE_KEY)).toBe("t3-chat");
+    expect(window.localStorage.getItem(DARK_THEME_STORAGE_KEY)).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Dark" }));
+    expect(document.documentElement.dataset.colorScheme).toBe("dark");
+    expect(document.documentElement.dataset.theme).toBe("t3-code");
+
+    await user.click(screen.getByRole("button", { name: "T3 Chat" }));
+    expect(document.documentElement.dataset.theme).toBe("t3-chat");
+    expect(window.localStorage.getItem(DARK_THEME_STORAGE_KEY)).toBe("t3-chat");
+
+    await user.click(screen.getByRole("button", { name: "Close settings" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("heading", { name: "Color scheme" })).toBeNull();
     });
   });
 });

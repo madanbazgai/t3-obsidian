@@ -27,6 +27,31 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+.vault-resizable[data-slot="resizable"] {
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+}
+
+.vault-resizable [data-slot="resizable-panel"] {
+  padding: 0;
+}
+
+.vault-resize-handle[data-slot="resizable-handle"]:is(:hover, [data-hovering], [data-dragging]) {
+  background: var(--vault-accent);
+}
+
+.vault-context-menu[data-slot="menu-content"] {
+  min-width: 11.5rem;
+}
+
+.vault-action-dialog[data-slot="dialog-content"],
+.vault-action-dialog[data-slot="alert-dialog-content"] {
+  width: min(24rem, calc(100% - 2rem));
+  padding: 1.25rem;
+  gap: 1rem;
+}
+
 .vault-tree[data-slot="tree"] {
   max-width: none;
   gap: 2px;

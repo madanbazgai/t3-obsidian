@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 
 export const VaultErrorCode = Schema.Literals([
   "NOT_FOUND",
+  "ALREADY_EXISTS",
   "OUTSIDE_ROOT",
   "SYMLINK_FORBIDDEN",
   "INVALID_PATH",
@@ -47,6 +48,8 @@ export function vaultErrorToHttpStatus(code: VaultErrorCode): number {
       return 403;
     case "NOT_FOUND":
       return 404;
+    case "ALREADY_EXISTS":
+      return 409;
     case "IO_ERROR":
       return 500;
   }

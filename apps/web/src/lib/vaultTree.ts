@@ -26,6 +26,17 @@ export function collectTopLevelFolders(nodes: readonly VaultTreeNode[]): string[
   return nodes.filter((node) => node.type === "folder").map((node) => node.path);
 }
 
+export function collectAllFolders(nodes: readonly VaultTreeNode[]): string[] {
+  const folders: string[] = [];
+  for (const node of nodes) {
+    if (node.type === "folder") {
+      folders.push(node.path);
+      folders.push(...collectAllFolders(node.children));
+    }
+  }
+  return folders;
+}
+
 export function toTreeItems(nodes: readonly VaultTreeNode[]): TreeItemData[] {
   return nodes.map((node) =>
     node.type === "folder"

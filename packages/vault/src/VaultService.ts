@@ -4,7 +4,13 @@ import * as NodeFsPromises from "node:fs/promises";
 import * as NodePath from "node:path";
 import {
   VaultError,
+  type CreateFileRequest,
+  type CreateFolderRequest,
+  type CreateFolderResponse,
+  type DeleteEntryResponse,
   type NoteDocument,
+  type RenameEntryRequest,
+  type RenameEntryResponse,
   type VaultEvent,
   type VaultTreeNode,
   type VaultTreeResponse,
@@ -14,7 +20,12 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 import { parseFrontmatter } from "./frontmatter.ts";
-import { isIgnoredEntryName, resolveContainedFilePath } from "./pathSafety.ts";
+import {
+  isIgnoredEntryName,
+  resolveContainedDirectory,
+  resolveContainedFilePath,
+  validateEntryName,
+} from "./pathSafety.ts";
 
 const MARKDOWN_EXTENSION = ".md";
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
@@ -34,6 +45,15 @@ export class VaultService extends Context.Service<
     readonly rootDir: string;
     readonly getTree: Effect.Effect<VaultTreeResponse, VaultError>;
     readonly readNote: (relativePath: string) => Effect.Effect<NoteDocument, VaultError>;
+    readonly createFile: (input: CreateFileRequest) => Effect.Effect<NoteDocument, VaultError>;
+    readonly createFolder: (
+      input: CreateFolderRequest,
+    ) => Effect.Effect<CreateFolderResponse, VaultError>;
+    readonly renameEntry: (
+      input: RenameEntryRequest,
+    ) => Effect.Effect<RenameEntryResponse, VaultError>;
+    readonly duplicateFile: (relativePath: string) => Effect.Effect<NoteDocument, VaultError>;
+    readonly deleteEntry: (relativePath: string) => Effect.Effect<DeleteEntryResponse, VaultError>;
     readonly watch: (
       onEvent: (event: VaultEvent) => void,
     ) => Effect.Effect<void, never, Scope.Scope>;
@@ -44,6 +64,10 @@ function isMarkdownFilename(name: string): boolean {
   return name.toLowerCase().endsWith(MARKDOWN_EXTENSION);
 }
 
+function ensureMarkdownFilename(name: string): string {
+  return isMarkdownFilename(name) ? name : `${name}${MARKDOWN_EXTENSION}`;
+}
+
 function stripMarkdownExtension(name: string): string {
   return isMarkdownFilename(name) ? name.slice(0, -MARKDOWN_EXTENSION.length) : name;
 }
@@ -52,9 +76,38 @@ function toPosixRelative(relativePath: string): string {
   return relativePath.split(NodePath.sep).join("/");
 }
 
+function joinRelative(parent: string, name: string): string {
+  return parent ? `${parent}/${name}` : name;
+}
+
 function shouldIgnoreChangedPath(rawRelative: string): boolean {
   const segments = rawRelative.replaceAll("\\", "/").split("/").filter(Boolean);
   return segments.some((segment) => isIgnoredEntryName(segment));
+}
+
+function assertNoSymlinksInDirectory(dirPath: string): Effect.Effect<void, VaultError> {
+  return Effect.gen(function* () {
+    const entries = yield* Effect.tryPromise({
+      try: () => NodeFsPromises.readdir(dirPath, { withFileTypes: true }),
+      catch: () =>
+        new VaultError({
+          code: "IO_ERROR",
+          detail: "Failed to inspect folder before deletion.",
+        }),
+    });
+
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) {
+        return yield* new VaultError({
+          code: "SYMLINK_FORBIDDEN",
+          detail: `Cannot delete folder containing symlink: ${entry.name}`,
+        });
+      }
+      if (entry.isDirectory()) {
+        yield* assertNoSymlinksInDirectory(NodePath.join(dirPath, entry.name));
+      }
+    }
+  });
 }
 
 function walkDirectory(
@@ -81,7 +134,7 @@ function walkDirectory(
       }
 
       const fullEntryPath = NodePath.join(dirPath, entry.name);
-      const entryRelative = relativeDir ? `${relativeDir}/${entry.name}` : entry.name;
+      const entryRelative = joinRelative(relativeDir, entry.name);
 
       if (entry.isDirectory()) {
         const nested = yield* walkDirectory(fullEntryPath, entryRelative);
@@ -152,10 +205,11 @@ const make = Effect.gen(function* () {
   }).pipe(Effect.withSpan("VaultService.getTree"));
 
   const readNote = Effect.fn("VaultService.readNote")(function* (rawRelativePath: string) {
-    const { relativePath, absolutePath } = yield* resolveContainedFilePath(
-      canonicalRoot,
-      rawRelativePath,
-    );
+    const {
+      relativePath,
+      absolutePath,
+      stat: fileStat,
+    } = yield* resolveContainedFilePath(canonicalRoot, rawRelativePath);
 
     if (!isMarkdownFilename(relativePath)) {
       return yield* new VaultError({
@@ -165,23 +219,6 @@ const make = Effect.gen(function* () {
       });
     }
 
-    const fileStat = yield* Effect.tryPromise({
-      try: () => NodeFsPromises.lstat(absolutePath),
-      catch: () =>
-        new VaultError({
-          code: "NOT_FOUND",
-          detail: `File not found: ${relativePath}`,
-          path: relativePath,
-        }),
-    });
-
-    if (fileStat.isSymbolicLink()) {
-      return yield* new VaultError({
-        code: "SYMLINK_FORBIDDEN",
-        detail: `Symlinks are not permitted: ${relativePath}`,
-        path: relativePath,
-      });
-    }
     if (!fileStat.isFile()) {
       return yield* new VaultError({
         code: "INVALID_PATH",
@@ -217,6 +254,228 @@ const make = Effect.gen(function* () {
       revision,
       updatedAt: fileStat.mtime.toISOString(),
     };
+  });
+
+  const createFile = Effect.fn("VaultService.createFile")(function* (input: CreateFileRequest) {
+    const parent = yield* resolveContainedDirectory(canonicalRoot, input.parentFolder);
+    const cleanName = yield* validateEntryName(input.name);
+    const fileName = ensureMarkdownFilename(cleanName);
+    const displayName = stripMarkdownExtension(fileName);
+    const targetRelative = joinRelative(parent.relativePath, fileName);
+    const targetAbsolute = NodePath.join(parent.absolutePath, fileName);
+    const content = input.content ?? `# ${displayName}\n`;
+
+    yield* Effect.tryPromise({
+      try: () =>
+        NodeFsPromises.writeFile(targetAbsolute, content, { encoding: "utf8", flag: "wx" }),
+      catch: (error) => {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === "EEXIST") {
+          return new VaultError({
+            code: "ALREADY_EXISTS",
+            detail: `File already exists: ${targetRelative}`,
+            path: targetRelative,
+          });
+        }
+        return new VaultError({
+          code: "IO_ERROR",
+          detail: `Failed to create file: ${targetRelative}`,
+          path: targetRelative,
+        });
+      },
+    });
+
+    return yield* readNote(targetRelative);
+  });
+
+  const createFolder = Effect.fn("VaultService.createFolder")(function* (
+    input: CreateFolderRequest,
+  ) {
+    const parent = yield* resolveContainedDirectory(canonicalRoot, input.parentFolder);
+    const folderName = yield* validateEntryName(input.name);
+    const targetRelative = joinRelative(parent.relativePath, folderName);
+    const targetAbsolute = NodePath.join(parent.absolutePath, folderName);
+
+    yield* Effect.tryPromise({
+      try: () => NodeFsPromises.mkdir(targetAbsolute),
+      catch: (error) => {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === "EEXIST") {
+          return new VaultError({
+            code: "ALREADY_EXISTS",
+            detail: `Folder already exists: ${targetRelative}`,
+            path: targetRelative,
+          });
+        }
+        return new VaultError({
+          code: "IO_ERROR",
+          detail: `Failed to create folder: ${targetRelative}`,
+          path: targetRelative,
+        });
+      },
+    });
+
+    return { path: targetRelative, name: folderName };
+  });
+
+  const renameEntry = Effect.fn("VaultService.renameEntry")(function* (input: RenameEntryRequest) {
+    const existing = yield* resolveContainedFilePath(canonicalRoot, input.path);
+    const isFile = existing.stat.isFile();
+    const isDirectory = existing.stat.isDirectory();
+
+    if (!isFile && !isDirectory) {
+      return yield* new VaultError({
+        code: "INVALID_PATH",
+        detail: `Unsupported entry type: ${existing.relativePath}`,
+        path: existing.relativePath,
+      });
+    }
+
+    if (isFile && !isMarkdownFilename(existing.relativePath)) {
+      return yield* new VaultError({
+        code: "UNSUPPORTED_FILE",
+        detail: `Only Markdown (.md) files can be renamed: ${existing.relativePath}`,
+        path: existing.relativePath,
+      });
+    }
+
+    const cleanName = yield* validateEntryName(input.newName);
+    const targetName = isFile ? ensureMarkdownFilename(cleanName) : cleanName;
+    const parentDir = NodePath.posix.dirname(existing.relativePath);
+    const parentRelative = parentDir === "." ? "" : parentDir;
+    const targetRelative = joinRelative(parentRelative, targetName);
+    const entryType: "file" | "folder" = isFile ? "file" : "folder";
+
+    if (targetRelative === existing.relativePath) {
+      return { oldPath: existing.relativePath, newPath: targetRelative, type: entryType };
+    }
+
+    const targetAbsolute = NodePath.join(NodePath.dirname(existing.absolutePath), targetName);
+
+    const targetExists = yield* Effect.tryPromise({
+      try: () => NodeFsPromises.lstat(targetAbsolute).then(() => true),
+      catch: () => false,
+    }).pipe(Effect.orElseSucceed(() => false));
+
+    if (targetExists) {
+      return yield* new VaultError({
+        code: "ALREADY_EXISTS",
+        detail: `Target already exists: ${targetRelative}`,
+        path: targetRelative,
+      });
+    }
+
+    yield* Effect.tryPromise({
+      try: () => NodeFsPromises.rename(existing.absolutePath, targetAbsolute),
+      catch: () =>
+        new VaultError({
+          code: "IO_ERROR",
+          detail: `Failed to rename ${existing.relativePath} to ${targetRelative}`,
+          path: existing.relativePath,
+        }),
+    });
+
+    return { oldPath: existing.relativePath, newPath: targetRelative, type: entryType };
+  });
+
+  const duplicateFile = Effect.fn("VaultService.duplicateFile")(function* (
+    rawRelativePath: string,
+  ) {
+    const existing = yield* resolveContainedFilePath(canonicalRoot, rawRelativePath);
+    if (!existing.stat.isFile() || !isMarkdownFilename(existing.relativePath)) {
+      return yield* new VaultError({
+        code: "UNSUPPORTED_FILE",
+        detail: `Only Markdown (.md) files can be duplicated: ${existing.relativePath}`,
+        path: existing.relativePath,
+      });
+    }
+
+    const bytes = yield* Effect.tryPromise({
+      try: () => NodeFsPromises.readFile(existing.absolutePath),
+      catch: () =>
+        new VaultError({
+          code: "IO_ERROR",
+          detail: `Failed to read file for duplication: ${existing.relativePath}`,
+          path: existing.relativePath,
+        }),
+    });
+
+    const parentDir = NodePath.posix.dirname(existing.relativePath);
+    const parentRelative = parentDir === "." ? "" : parentDir;
+    const parentAbsolute = NodePath.dirname(existing.absolutePath);
+    const stem = stripMarkdownExtension(NodePath.posix.basename(existing.relativePath));
+
+    for (let attempt = 1; attempt <= 100; attempt += 1) {
+      const candidateName = attempt === 1 ? `${stem} copy.md` : `${stem} copy ${attempt}.md`;
+      const candidateAbsolute = NodePath.join(parentAbsolute, candidateName);
+      const candidateRelative = joinRelative(parentRelative, candidateName);
+
+      const written = yield* Effect.tryPromise({
+        try: () =>
+          NodeFsPromises.writeFile(candidateAbsolute, bytes, { flag: "wx" }).then(() => true),
+        catch: (error) => {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (code === "EEXIST") return "EEXIST" as const;
+          return new VaultError({
+            code: "IO_ERROR",
+            detail: `Failed to duplicate file: ${candidateRelative}`,
+            path: candidateRelative,
+          });
+        },
+      }).pipe(
+        Effect.catchIf(
+          (error): error is "EEXIST" => error === "EEXIST",
+          () => Effect.succeed(false),
+        ),
+      );
+
+      if (written) {
+        return yield* readNote(candidateRelative);
+      }
+    }
+
+    return yield* new VaultError({
+      code: "ALREADY_EXISTS",
+      detail: `Could not allocate a unique copy name for ${existing.relativePath}`,
+      path: existing.relativePath,
+    });
+  });
+
+  const deleteEntry = Effect.fn("VaultService.deleteEntry")(function* (rawRelativePath: string) {
+    const existing = yield* resolveContainedFilePath(canonicalRoot, rawRelativePath);
+
+    if (existing.stat.isFile()) {
+      yield* Effect.tryPromise({
+        try: () => NodeFsPromises.unlink(existing.absolutePath),
+        catch: () =>
+          new VaultError({
+            code: "IO_ERROR",
+            detail: `Failed to delete file: ${existing.relativePath}`,
+            path: existing.relativePath,
+          }),
+      });
+      return { deletedPath: existing.relativePath, type: "file" as const };
+    }
+
+    if (existing.stat.isDirectory()) {
+      yield* assertNoSymlinksInDirectory(existing.absolutePath);
+      yield* Effect.tryPromise({
+        try: () => NodeFsPromises.rm(existing.absolutePath, { recursive: true, force: false }),
+        catch: () =>
+          new VaultError({
+            code: "IO_ERROR",
+            detail: `Failed to delete folder: ${existing.relativePath}`,
+            path: existing.relativePath,
+          }),
+      });
+      return { deletedPath: existing.relativePath, type: "folder" as const };
+    }
+
+    return yield* new VaultError({
+      code: "INVALID_PATH",
+      detail: `Unsupported entry type: ${existing.relativePath}`,
+      path: existing.relativePath,
+    });
   });
 
   const watch = Effect.fn("VaultService.watch")(function* (onEvent: (event: VaultEvent) => void) {
@@ -271,6 +530,11 @@ const make = Effect.gen(function* () {
     rootDir: canonicalRoot,
     getTree,
     readNote,
+    createFile,
+    createFolder,
+    renameEntry,
+    duplicateFile,
+    deleteEntry,
     watch,
   });
 });

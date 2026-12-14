@@ -90,6 +90,7 @@ export const resolveContainedFilePath = Effect.fn("VaultPaths.resolveContainedFi
 
   // Walk every segment with lstat so symlinks are rejected before realpath follows them.
   let current = canonicalRoot;
+  let targetStat: Awaited<ReturnType<typeof NodeFsPromises.lstat>> | undefined;
   for (const segment of segments) {
     current = NodePath.join(current, segment);
     const stat = yield* Effect.tryPromise({
@@ -104,6 +105,7 @@ export const resolveContainedFilePath = Effect.fn("VaultPaths.resolveContainedFi
         path: relativePath,
       });
     }
+    targetStat = stat;
   }
 
   const resolved = yield* Effect.tryPromise({
@@ -111,7 +113,7 @@ export const resolveContainedFilePath = Effect.fn("VaultPaths.resolveContainedFi
     catch: (error) => mapFsError(error, relativePath, "Unable to resolve path"),
   });
 
-  if (!isInsideRoot(canonicalRoot, resolved)) {
+  if (!isInsideRoot(canonicalRoot, resolved) || !targetStat) {
     return yield* new VaultError({
       code: "OUTSIDE_ROOT",
       detail: `Resolved path escapes vault root: ${relativePath}`,
@@ -119,5 +121,51 @@ export const resolveContainedFilePath = Effect.fn("VaultPaths.resolveContainedFi
     });
   }
 
-  return { relativePath, absolutePath: resolved };
+  return { relativePath, absolutePath: resolved, stat: targetStat };
 });
+
+export const validateEntryName = Effect.fn("VaultPaths.validateEntryName")(function* (
+  rawName: string,
+) {
+  const trimmed = rawName.trim();
+  if (!trimmed || trimmed.includes("\0")) {
+    return yield* new VaultError({
+      code: "INVALID_PATH",
+      detail: "Name cannot be empty.",
+      path: rawName,
+    });
+  }
+  if (trimmed === "." || trimmed === ".." || trimmed.includes("/") || trimmed.includes("\\")) {
+    return yield* new VaultError({
+      code: "INVALID_PATH",
+      detail: "Name cannot contain path separators or traversal segments.",
+      path: rawName,
+    });
+  }
+  if (isIgnoredEntryName(trimmed)) {
+    return yield* new VaultError({
+      code: "INVALID_PATH",
+      detail: "Hidden or reserved names are not allowed.",
+      path: rawName,
+    });
+  }
+  return trimmed;
+});
+
+export const resolveContainedDirectory = Effect.fn("VaultPaths.resolveContainedDirectory")(
+  function* (canonicalRoot: string, rawParentFolder: string) {
+    const trimmed = rawParentFolder.trim();
+    if (trimmed === "") {
+      return { relativePath: "", absolutePath: canonicalRoot };
+    }
+    const resolved = yield* resolveContainedFilePath(canonicalRoot, trimmed);
+    if (!resolved.stat.isDirectory()) {
+      return yield* new VaultError({
+        code: "INVALID_PATH",
+        detail: `Target parent is not a directory: ${resolved.relativePath}`,
+        path: resolved.relativePath,
+      });
+    }
+    return { relativePath: resolved.relativePath, absolutePath: resolved.absolutePath };
+  },
+);

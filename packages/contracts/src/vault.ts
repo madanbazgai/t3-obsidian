@@ -74,7 +74,63 @@ export const HealthResponse = Schema.Struct({
 });
 export type HealthResponse = typeof HealthResponse.Type;
 
+export const CreateFileRequest = Schema.Struct({
+  parentFolder: Schema.String,
+  name: Schema.String,
+  content: Schema.optionalKey(Schema.String),
+});
+export type CreateFileRequest = typeof CreateFileRequest.Type;
+
+export const CreateFolderRequest = Schema.Struct({
+  parentFolder: Schema.String,
+  name: Schema.String,
+});
+export type CreateFolderRequest = typeof CreateFolderRequest.Type;
+
+export const CreateFolderResponse = Schema.Struct({
+  path: Schema.String,
+  name: Schema.String,
+});
+export type CreateFolderResponse = typeof CreateFolderResponse.Type;
+
+export const RenameEntryRequest = Schema.Struct({
+  path: Schema.String,
+  newName: Schema.String,
+});
+export type RenameEntryRequest = typeof RenameEntryRequest.Type;
+
+export const RenameEntryResponse = Schema.Struct({
+  oldPath: Schema.String,
+  newPath: Schema.String,
+  type: Schema.Literals(["file", "folder"]),
+});
+export type RenameEntryResponse = typeof RenameEntryResponse.Type;
+
+export const DuplicateFileRequest = Schema.Struct({
+  path: Schema.String,
+});
+export type DuplicateFileRequest = typeof DuplicateFileRequest.Type;
+
+export const DeleteEntryRequest = Schema.Struct({
+  path: Schema.String,
+});
+export type DeleteEntryRequest = typeof DeleteEntryRequest.Type;
+
+export const DeleteEntryResponse = Schema.Struct({
+  deletedPath: Schema.String,
+  type: Schema.Literals(["file", "folder"]),
+});
+export type DeleteEntryResponse = typeof DeleteEntryResponse.Type;
+
 export const decodeVaultTreeResponse = Schema.decodeUnknownEffect(VaultTreeResponse);
 export const decodeNoteDocument = Schema.decodeUnknownEffect(NoteDocument);
 export const decodeVaultEvent = Schema.decodeUnknownEffect(VaultEvent);
 export const decodeHealthResponse = Schema.decodeUnknownEffect(HealthResponse);
+export const decodeCreateFileRequest = Schema.decodeUnknownEffect(CreateFileRequest);
+export const decodeCreateFolderRequest = Schema.decodeUnknownEffect(CreateFolderRequest);
+export const decodeCreateFolderResponse = Schema.decodeUnknownEffect(CreateFolderResponse);
+export const decodeRenameEntryRequest = Schema.decodeUnknownEffect(RenameEntryRequest);
+export const decodeRenameEntryResponse = Schema.decodeUnknownEffect(RenameEntryResponse);
+export const decodeDuplicateFileRequest = Schema.decodeUnknownEffect(DuplicateFileRequest);
+export const decodeDeleteEntryRequest = Schema.decodeUnknownEffect(DeleteEntryRequest);
+export const decodeDeleteEntryResponse = Schema.decodeUnknownEffect(DeleteEntryResponse);

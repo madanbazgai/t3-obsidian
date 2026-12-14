@@ -3,8 +3,11 @@ import * as NodeOs from "node:os";
 import * as NodePath from "node:path";
 import { it } from "@effect/vitest";
 import {
+  decodeCreateFolderResponse,
+  decodeDeleteEntryResponse,
   decodeHealthResponse,
   decodeNoteDocument,
+  decodeRenameEntryResponse,
   decodeVaultApiError,
   decodeVaultEvent,
   decodeVaultTreeResponse,
@@ -129,6 +132,62 @@ describe("AppServer", () => {
         const raw = yield* Deferred.await(messageDeferred).pipe(Effect.timeout("2 seconds"));
         const event = yield* decodeVaultEvent(raw);
         expect(event.type).toBe("vault.changed");
+      }),
+    ).pipe(Effect.provide(makeVaultLayer())),
+  );
+
+  it.live("handles create folder/file, duplicate, rename, and delete HTTP endpoints", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const bound = yield* startAppServer({ host: "127.0.0.1", port: 0 });
+        const post = (endpoint: string, body: unknown) =>
+          Effect.promise(() =>
+            fetch(`${bound.url}${endpoint}`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(body),
+            }),
+          );
+
+        const folderRes = yield* post("/api/folders", { parentFolder: "Notes", name: "Drafts" });
+        expect(folderRes.status).toBe(201);
+        const folder = yield* decodeCreateFolderResponse(
+          yield* Effect.promise(() => folderRes.json()),
+        );
+        expect(folder.path).toBe("Notes/Drafts");
+
+        const fileRes = yield* post("/api/files", {
+          parentFolder: "Notes/Drafts",
+          name: "First Post",
+        });
+        expect(fileRes.status).toBe(201);
+        const file = yield* decodeNoteDocument(yield* Effect.promise(() => fileRes.json()));
+        expect(file.path).toBe("Notes/Drafts/First Post.md");
+
+        const conflictRes = yield* post("/api/files", {
+          parentFolder: "Notes/Drafts",
+          name: "First Post",
+        });
+        expect(conflictRes.status).toBe(409);
+
+        const dupRes = yield* post("/api/duplicate", { path: file.path });
+        expect(dupRes.status).toBe(201);
+        const dup = yield* decodeNoteDocument(yield* Effect.promise(() => dupRes.json()));
+        expect(dup.path).toBe("Notes/Drafts/First Post copy.md");
+
+        const renameRes = yield* post("/api/rename", { path: dup.path, newName: "Second Post" });
+        expect(renameRes.status).toBe(200);
+        const renamed = yield* decodeRenameEntryResponse(
+          yield* Effect.promise(() => renameRes.json()),
+        );
+        expect(renamed.newPath).toBe("Notes/Drafts/Second Post.md");
+
+        const delRes = yield* post("/api/delete", { path: "Notes/Drafts" });
+        expect(delRes.status).toBe(200);
+        const deleted = yield* decodeDeleteEntryResponse(
+          yield* Effect.promise(() => delRes.json()),
+        );
+        expect(deleted).toEqual({ deletedPath: "Notes/Drafts", type: "folder" });
       }),
     ).pipe(Effect.provide(makeVaultLayer())),
   );

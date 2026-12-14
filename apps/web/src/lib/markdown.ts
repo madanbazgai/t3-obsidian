@@ -40,9 +40,30 @@ const markdownEngine = new Marked({
 
 const CALLOUT_PATTERN = /^\[!([A-Za-z]+)\](?:\s+(.*))?$/;
 const SAFE_PROTOCOL_PATTERN = /^(https?:|mailto:|#)/i;
+const MAX_TOKEN_CACHE_ENTRIES = 200;
+const tokenCache = new Map<string, Token[]>();
 
-export function parseMarkdownTokens(markdown: string): Token[] {
-  return markdownEngine.lexer(markdown);
+export function parseMarkdownTokens(markdown: string, cacheKey?: string): Token[] {
+  if (cacheKey) {
+    const cached = tokenCache.get(cacheKey);
+    if (cached) {
+      tokenCache.delete(cacheKey);
+      tokenCache.set(cacheKey, cached);
+      return cached;
+    }
+  }
+
+  const tokens = markdownEngine.lexer(markdown);
+  if (cacheKey) {
+    tokenCache.set(cacheKey, tokens);
+    if (tokenCache.size > MAX_TOKEN_CACHE_ENTRIES) {
+      const oldestKey = tokenCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        tokenCache.delete(oldestKey);
+      }
+    }
+  }
+  return tokens;
 }
 
 export function isWikilinkToken(token: Token): token is WikilinkToken {

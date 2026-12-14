@@ -1,103 +1,210 @@
-import type { NoteDocument, VaultTreeResponse } from "@t3-obsidian/contracts";
-import { render, screen, waitFor } from "@testing-library/react";
+import type { NoteDocument, VaultTreeNode, VaultTreeResponse } from "@t3-obsidian/contracts";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createAgent } from "@ui-sdk/react/agent";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import * as VaultClient from "../api/VaultClient.ts";
 import { App } from "../App.tsx";
 import { createVaultStore } from "../state/vaultAtoms.ts";
 
-const FIXTURE_TREE: VaultTreeResponse = {
-  vaultName: "Notes",
-  fileCount: 3,
-  generatedAt: "2026-12-14T00:00:00.000Z",
-  tree: [
-    {
-      type: "folder",
-      path: "Architecture",
-      name: "Architecture",
-      children: [
-        {
-          type: "file",
-          path: "Architecture/Workspace Layout.md",
-          name: "Workspace Layout.md",
-          displayName: "Workspace Layout",
-          folder: "Architecture",
-        },
-      ],
-    },
-    {
+function buildTree(
+  notes: Record<string, NoteDocument>,
+  extraFolders: string[] = [],
+): VaultTreeNode[] {
+  const folderMap = new Map<string, VaultTreeNode[]>();
+  const ensureFolder = (folderPath: string) => {
+    if (!folderPath || folderMap.has(folderPath)) return;
+    folderMap.set(folderPath, []);
+    const parent = folderPath.includes("/") ? folderPath.slice(0, folderPath.lastIndexOf("/")) : "";
+    if (parent) ensureFolder(parent);
+  };
+
+  for (const folder of extraFolders) ensureFolder(folder);
+  for (const note of Object.values(notes)) {
+    if (note.folder) ensureFolder(note.folder);
+  }
+
+  const rootNodes: VaultTreeNode[] = [];
+  const folderObjects = new Map<
+    string,
+    { type: "folder"; path: string; name: string; children: VaultTreeNode[] }
+  >();
+
+  for (const folderPath of [...folderMap.keys()].sort()) {
+    const name = folderPath.includes("/")
+      ? folderPath.slice(folderPath.lastIndexOf("/") + 1)
+      : folderPath;
+    const obj = {
+      type: "folder" as const,
+      path: folderPath,
+      name,
+      children: [] as VaultTreeNode[],
+    };
+    folderObjects.set(folderPath, obj);
+    const parent = folderPath.includes("/") ? folderPath.slice(0, folderPath.lastIndexOf("/")) : "";
+    if (parent) {
+      folderObjects.get(parent)?.children.push(obj);
+    } else {
+      rootNodes.push(obj);
+    }
+  }
+
+  for (const note of Object.values(notes)) {
+    const fileNode: VaultTreeNode = {
       type: "file",
+      path: note.path,
+      name: note.name,
+      displayName: note.displayName,
+      folder: note.folder,
+    };
+    if (note.folder) {
+      folderObjects.get(note.folder)?.children.push(fileNode);
+    } else {
+      rootNodes.push(fileNode);
+    }
+  }
+
+  return rootNodes;
+}
+
+function makeInitialNotes(): Record<string, NoteDocument> {
+  return {
+    "Architecture/Workspace Layout.md": {
+      path: "Architecture/Workspace Layout.md",
+      name: "Workspace Layout.md",
+      displayName: "Workspace Layout",
+      folder: "Architecture",
+      content: "# Workspace Layout\n\nClean four-package layout. Back to [[Welcome]].",
+      rawContent: "# Workspace Layout\n\nClean four-package layout. Back to [[Welcome]].",
+      frontmatter: { tags: ["architecture"], updated: "2026-12-14", properties: {} },
+      revision: "rev-layout",
+      updatedAt: "2026-12-14T00:00:00.000Z",
+    },
+    "Welcome.md": {
       path: "Welcome.md",
       name: "Welcome.md",
       displayName: "Welcome",
       folder: "",
+      content: "# Welcome\n\nSee [[Workspace Layout]] for details.",
+      rawContent: "# Welcome\n\nSee [[Workspace Layout]] for details.",
+      frontmatter: { tags: ["vault"], updated: "2026-12-14", properties: {} },
+      revision: "rev-welcome",
+      updatedAt: "2026-12-14T00:00:00.000Z",
     },
-    {
-      type: "file",
+    "Ideas.md": {
       path: "Ideas.md",
       name: "Ideas.md",
       displayName: "Ideas",
       folder: "",
+      content: "# Ideas\n\nFuture enhancements.",
+      rawContent: "# Ideas\n\nFuture enhancements.",
+      frontmatter: { tags: [], properties: {} },
+      revision: "rev-ideas",
+      updatedAt: "2026-12-14T00:00:00.000Z",
     },
-  ],
-};
+  };
+}
 
-const FIXTURE_NOTES: Readonly<Record<string, NoteDocument>> = {
-  "Architecture/Workspace Layout.md": {
-    path: "Architecture/Workspace Layout.md",
-    name: "Workspace Layout.md",
-    displayName: "Workspace Layout",
-    folder: "Architecture",
-    content: "# Workspace Layout\n\nClean four-package layout. Back to [[Welcome]].",
-    rawContent: "# Workspace Layout\n\nClean four-package layout. Back to [[Welcome]].",
-    frontmatter: { tags: ["architecture"], updated: "2026-12-14", properties: {} },
-    revision: "rev-layout",
-    updatedAt: "2026-12-14T00:00:00.000Z",
-  },
-  "Welcome.md": {
-    path: "Welcome.md",
-    name: "Welcome.md",
-    displayName: "Welcome",
-    folder: "",
-    content: "# Welcome\n\nSee [[Workspace Layout]] for details.",
-    rawContent: "# Welcome\n\nSee [[Workspace Layout]] for details.",
-    frontmatter: { tags: ["vault"], updated: "2026-12-14", properties: {} },
-    revision: "rev-welcome",
-    updatedAt: "2026-12-14T00:00:00.000Z",
-  },
-  "Ideas.md": {
-    path: "Ideas.md",
-    name: "Ideas.md",
-    displayName: "Ideas",
-    folder: "",
-    content: "# Ideas\n\nFuture enhancements.",
-    rawContent: "# Ideas\n\nFuture enhancements.",
-    frontmatter: { tags: [], properties: {} },
-    revision: "rev-ideas",
-    updatedAt: "2026-12-14T00:00:00.000Z",
-  },
-};
+function createFixtureStore(options?: {
+  readonly onFetchNote?: (
+    path: string,
+    doc: NoteDocument,
+  ) => Effect.Effect<NoteDocument, VaultClient.VaultRequestError>;
+}) {
+  const notes = makeInitialNotes();
+  const extraFolders: string[] = [];
 
-function createFixtureStore() {
   const layer = Layer.succeed(VaultClient.VaultClient, {
-    fetchTree: Effect.succeed(FIXTURE_TREE),
+    fetchTree: Effect.sync((): VaultTreeResponse => ({
+      vaultName: "Notes",
+      fileCount: Object.keys(notes).length,
+      generatedAt: "2026-12-14T00:00:00.000Z",
+      tree: buildTree(notes, extraFolders),
+    })),
     fetchNote: (notePath) => {
-      const found = FIXTURE_NOTES[notePath];
-      return found
-        ? Effect.succeed(found)
-        : Effect.fail(
-            new VaultClient.VaultRequestError({
-              code: "NOT_FOUND",
-              detail: `Missing fixture note: ${notePath}`,
-              status: 404,
-            }),
-          );
+      const found = notes[notePath];
+      if (!found) {
+        return Effect.fail(
+          new VaultClient.VaultRequestError({
+            code: "NOT_FOUND",
+            detail: `Missing fixture note: ${notePath}`,
+            status: 404,
+          }),
+        );
+      }
+      return options?.onFetchNote ? options.onFetchNote(notePath, found) : Effect.succeed(found);
     },
+    createFile: (input) =>
+      Effect.sync(() => {
+        const fileName = input.name.endsWith(".md") ? input.name : `${input.name}.md`;
+        const displayName = fileName.slice(0, -3);
+        const fullPath = input.parentFolder ? `${input.parentFolder}/${fileName}` : fileName;
+        const doc: NoteDocument = {
+          path: fullPath,
+          name: fileName,
+          displayName,
+          folder: input.parentFolder,
+          content: input.content ?? `# ${displayName}\n`,
+          rawContent: input.content ?? `# ${displayName}\n`,
+          frontmatter: { tags: [], properties: {} },
+          revision: `rev-${fullPath}`,
+          updatedAt: "2026-12-14T00:00:00.000Z",
+        };
+        notes[fullPath] = doc;
+        return doc;
+      }),
+    createFolder: (input) =>
+      Effect.sync(() => {
+        const fullPath = input.parentFolder ? `${input.parentFolder}/${input.name}` : input.name;
+        extraFolders.push(fullPath);
+        return { path: fullPath, name: input.name };
+      }),
+    renameEntry: (input) =>
+      Effect.sync(() => {
+        const existing = notes[input.path];
+        if (existing) {
+          const nextName = input.newName.endsWith(".md") ? input.newName : `${input.newName}.md`;
+          const displayName = nextName.slice(0, -3);
+          const nextPath = existing.folder ? `${existing.folder}/${nextName}` : nextName;
+          delete notes[input.path];
+          notes[nextPath] = { ...existing, path: nextPath, name: nextName, displayName };
+          return { oldPath: input.path, newPath: nextPath, type: "file" as const };
+        }
+        return { oldPath: input.path, newPath: input.newName, type: "folder" as const };
+      }),
+    duplicateFile: (notePath) =>
+      Effect.sync(() => {
+        const existing = notes[notePath];
+        if (!existing) throw new Error(`Missing note: ${notePath}`);
+        const copyName = `${existing.displayName} copy.md`;
+        const copyPath = existing.folder ? `${existing.folder}/${copyName}` : copyName;
+        const copy: NoteDocument = {
+          ...existing,
+          path: copyPath,
+          name: copyName,
+          displayName: `${existing.displayName} copy`,
+          revision: `rev-${copyPath}`,
+        };
+        notes[copyPath] = copy;
+        return copy;
+      }),
+    deleteEntry: (entryPath) =>
+      Effect.sync(() => {
+        if (notes[entryPath]) {
+          delete notes[entryPath];
+          return { deletedPath: entryPath, type: "file" as const };
+        }
+        const prefix = `${entryPath}/`;
+        for (const key of Object.keys(notes)) {
+          if (key.startsWith(prefix)) delete notes[key];
+        }
+        return { deletedPath: entryPath, type: "folder" as const };
+      }),
     subscribe: () => () => {},
   });
+
   return createVaultStore(layer);
 }
 
@@ -111,7 +218,7 @@ describe("App", () => {
 
     expect(await screen.findByRole("heading", { name: "Workspace Layout" })).toBeTruthy();
 
-    await user.click(screen.getByText("Ideas"));
+    await user.click(screen.getByRole("treeitem", { name: "Ideas" }));
     expect(await screen.findByRole("heading", { name: "Ideas" })).toBeTruthy();
 
     await user.keyboard("{Control>}p{/Control}");
@@ -146,6 +253,7 @@ describe("App", () => {
     expect(labels).toContain("File explorer");
     expect(labels).toContain("Hide sidebar");
     expect(labels).toContain("Quick open");
+    expect(labels).toContain("Resize sidebar");
 
     const selectResult = await agent.act({
       steps: [{ ref: "File explorer", action: "setValue", args: ["Ideas"] }],
@@ -160,5 +268,93 @@ describe("App", () => {
     });
     expect(collapseResult.ok, collapseResult.error?.message).toBe(true);
     expect(screen.getByRole("button", { name: "Show sidebar" })).toBeTruthy();
+  });
+
+  it("caches visited notes, prefetches on hover, and keeps previous note visible while loading", async () => {
+    const user = userEvent.setup();
+    window.location.hash = "";
+    const fetchCounts = new Map<string, number>();
+    let releaseIdeas: (() => void) | undefined;
+
+    const store = createFixtureStore({
+      onFetchNote: (notePath, found) => {
+        fetchCounts.set(notePath, (fetchCounts.get(notePath) ?? 0) + 1);
+        if (notePath === "Ideas.md" && (fetchCounts.get(notePath) ?? 0) === 1) {
+          return Effect.promise(
+            () =>
+              new Promise<NoteDocument>((resolve) => {
+                releaseIdeas = () => resolve(found);
+              }),
+          );
+        }
+        return Effect.succeed(found);
+      },
+    });
+
+    render(<App store={store} />);
+    expect(await screen.findByRole("heading", { name: "Workspace Layout" })).toBeTruthy();
+    expect(fetchCounts.get("Architecture/Workspace Layout.md")).toBe(1);
+
+    const welcomeTreeItem = screen.getByRole("treeitem", { name: "Welcome" });
+    await user.hover(welcomeTreeItem);
+    await waitFor(() => {
+      expect(fetchCounts.get("Welcome.md")).toBe(1);
+    });
+
+    await user.click(welcomeTreeItem);
+    expect(await screen.findByRole("heading", { name: "Welcome" })).toBeTruthy();
+    expect(fetchCounts.get("Welcome.md")).toBe(1);
+
+    await user.click(screen.getByRole("treeitem", { name: "Ideas" }));
+    expect(screen.getByRole("heading", { name: "Welcome" })).toBeTruthy();
+    expect(screen.queryByText("Loading note...")).toBeNull();
+
+    releaseIdeas?.();
+    expect(await screen.findByRole("heading", { name: "Ideas" })).toBeTruthy();
+
+    await user.click(screen.getByRole("treeitem", { name: "Workspace Layout" }));
+    expect(await screen.findByRole("heading", { name: "Workspace Layout" })).toBeTruthy();
+    expect(fetchCounts.get("Architecture/Workspace Layout.md")).toBe(1);
+  });
+
+  it("supports right-click context menu actions on folders and files", async () => {
+    const user = userEvent.setup();
+    window.location.hash = "";
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    render(<App store={createFixtureStore()} />);
+    expect(await screen.findByRole("heading", { name: "Workspace Layout" })).toBeTruthy();
+
+    const folderLabel = screen.getByText("Architecture");
+    fireEvent.contextMenu(folderLabel);
+
+    expect(await screen.findByRole("menuitem", { name: "New file" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "New folder" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Copy path" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Delete" })).toBeTruthy();
+
+    await user.click(screen.getByRole("menuitem", { name: "Copy path" }));
+    expect(writeText).toHaveBeenCalledWith("Architecture");
+
+    fireEvent.contextMenu(folderLabel);
+    await user.click(await screen.findByRole("menuitem", { name: "New file" }));
+    const nameInput = await screen.findByLabelText("File name");
+    await user.type(nameInput, "ADR 001");
+    await user.click(screen.getByRole("button", { name: "Create" }));
+
+    expect(await screen.findByRole("heading", { name: "ADR 001" })).toBeTruthy();
+
+    const newFileItem = screen.getByRole("treeitem", { name: "ADR 001" });
+    fireEvent.contextMenu(newFileItem.querySelector('[data-slot="tree-label"]') ?? newFileItem);
+    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    await user.click(await screen.findByRole("button", { name: "Delete permanently" }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("treeitem", { name: "ADR 001" })).toBeNull();
+    });
   });
 });

@@ -145,4 +145,58 @@ describe("VaultService", () => {
       }),
     ).pipe(Effect.provide(makeTestLayer(30))),
   );
+
+  it.effect("creates, duplicates, renames, and deletes files and folders inside root", () =>
+    Effect.gen(function* () {
+      const vault = yield* VaultService.VaultService;
+
+      const folder = yield* vault.createFolder({ parentFolder: "Architecture", name: "Specs" });
+      expect(folder).toEqual({ path: "Architecture/Specs", name: "Specs" });
+
+      const created = yield* vault.createFile({
+        parentFolder: "Architecture/Specs",
+        name: "API Design",
+      });
+      expect(created.path).toBe("Architecture/Specs/API Design.md");
+      expect(created.content).toBe("# API Design\n");
+
+      const duplicateExit = yield* Effect.exit(
+        vault.createFile({ parentFolder: "Architecture/Specs", name: "API Design" }),
+      );
+      expect(Exit.isFailure(duplicateExit)).toBe(true);
+
+      const copy = yield* vault.duplicateFile("Architecture/Specs/API Design.md");
+      expect(copy.path).toBe("Architecture/Specs/API Design copy.md");
+      expect(copy.content).toBe("# API Design\n");
+
+      const renamedFile = yield* vault.renameEntry({
+        path: "Architecture/Specs/API Design copy.md",
+        newName: "API v2",
+      });
+      expect(renamedFile).toEqual({
+        oldPath: "Architecture/Specs/API Design copy.md",
+        newPath: "Architecture/Specs/API v2.md",
+        type: "file",
+      });
+
+      const renamedFolder = yield* vault.renameEntry({
+        path: "Architecture/Specs",
+        newName: "RFCs",
+      });
+      expect(renamedFolder).toEqual({
+        oldPath: "Architecture/Specs",
+        newPath: "Architecture/RFCs",
+        type: "folder",
+      });
+
+      const deletedFile = yield* vault.deleteEntry("Architecture/RFCs/API v2.md");
+      expect(deletedFile).toEqual({ deletedPath: "Architecture/RFCs/API v2.md", type: "file" });
+
+      const deletedFolder = yield* vault.deleteEntry("Architecture/RFCs");
+      expect(deletedFolder).toEqual({ deletedPath: "Architecture/RFCs", type: "folder" });
+
+      const afterTree = yield* vault.getTree;
+      expect(afterTree.fileCount).toBe(3);
+    }).pipe(Effect.provide(makeTestLayer())),
+  );
 });

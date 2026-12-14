@@ -3,6 +3,11 @@ import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 import {
   VaultError,
+  decodeCreateFileRequest,
+  decodeCreateFolderRequest,
+  decodeDeleteEntryRequest,
+  decodeDuplicateFileRequest,
+  decodeRenameEntryRequest,
   isVaultError,
   vaultErrorToHttpStatus,
   type HealthResponse,
@@ -12,8 +17,11 @@ import {
 import { VaultService, isInsideRoot } from "@t3-obsidian/vault";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import type * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import { WebSocket, WebSocketServer } from "ws";
+
+const MAX_JSON_BODY_BYTES = 1024 * 1024;
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".html": "text/html; charset=utf-8",
@@ -56,6 +64,65 @@ function sendVaultFailure(res: NodeHttp.ServerResponse, error: unknown): void {
     message: "Unexpected server error.",
   };
   sendJson(res, 500, fallback);
+}
+
+function readJsonBody(req: NodeHttp.IncomingMessage): Effect.Effect<unknown, VaultError> {
+  return Effect.tryPromise({
+    try: () =>
+      new Promise<unknown>((resolve, reject) => {
+        const chunks: Buffer[] = [];
+        let totalBytes = 0;
+
+        req.on("data", (chunk: Buffer) => {
+          totalBytes += chunk.length;
+          if (totalBytes > MAX_JSON_BODY_BYTES) {
+            reject(
+              new VaultError({
+                code: "INVALID_PATH",
+                detail: "Request body exceeds maximum size.",
+              }),
+            );
+            req.destroy();
+            return;
+          }
+          chunks.push(chunk);
+        });
+
+        req.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf8");
+          if (!text.trim()) {
+            resolve({});
+            return;
+          }
+          try {
+            resolve(JSON.parse(text));
+          } catch {
+            reject(
+              new VaultError({
+                code: "INVALID_PATH",
+                detail: "Invalid JSON request body.",
+              }),
+            );
+          }
+        });
+
+        req.on("error", () => {
+          reject(
+            new VaultError({
+              code: "IO_ERROR",
+              detail: "Failed to read request body.",
+            }),
+          );
+        });
+      }),
+    catch: (error) =>
+      isVaultError(error)
+        ? error
+        : new VaultError({
+            code: "INVALID_PATH",
+            detail: "Invalid JSON request body.",
+          }),
+  });
 }
 
 async function tryServeStatic(
@@ -113,10 +180,107 @@ export const startAppServer: (
 
   yield* vault.watch(broadcast);
 
+  async function replyEffect<A>(
+    res: NodeHttp.ServerResponse,
+    status: number,
+    effect: Effect.Effect<A, VaultError>,
+  ): Promise<void> {
+    const exit = await runPromiseExit(effect);
+    if (Exit.isSuccess(exit)) {
+      sendJson(res, status, exit.value);
+    } else {
+      const failure = exit.cause.reasons.find((reason) => reason._tag === "Fail")?.error;
+      sendVaultFailure(res, failure);
+    }
+  }
+
+  function decodePayload<A>(
+    raw: unknown,
+    decode: (input: unknown) => Effect.Effect<A, Schema.SchemaError>,
+  ): Effect.Effect<A, VaultError> {
+    return decode(raw).pipe(
+      Effect.mapError(
+        () =>
+          new VaultError({
+            code: "INVALID_PATH",
+            detail: "Invalid request payload.",
+          }),
+      ),
+    );
+  }
+
   const server = NodeHttp.createServer(
     async (req: NodeHttp.IncomingMessage, res: NodeHttp.ServerResponse) => {
       const method = req.method ?? "GET";
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
+
+      if (method === "POST") {
+        if (url.pathname === "/api/files") {
+          await replyEffect(
+            res,
+            201,
+            readJsonBody(req).pipe(
+              Effect.flatMap((raw) => decodePayload(raw, decodeCreateFileRequest)),
+              Effect.flatMap((input) => vault.createFile(input)),
+            ),
+          );
+          return;
+        }
+
+        if (url.pathname === "/api/folders") {
+          await replyEffect(
+            res,
+            201,
+            readJsonBody(req).pipe(
+              Effect.flatMap((raw) => decodePayload(raw, decodeCreateFolderRequest)),
+              Effect.flatMap((input) => vault.createFolder(input)),
+            ),
+          );
+          return;
+        }
+
+        if (url.pathname === "/api/rename") {
+          await replyEffect(
+            res,
+            200,
+            readJsonBody(req).pipe(
+              Effect.flatMap((raw) => decodePayload(raw, decodeRenameEntryRequest)),
+              Effect.flatMap((input) => vault.renameEntry(input)),
+            ),
+          );
+          return;
+        }
+
+        if (url.pathname === "/api/duplicate") {
+          await replyEffect(
+            res,
+            201,
+            readJsonBody(req).pipe(
+              Effect.flatMap((raw) => decodePayload(raw, decodeDuplicateFileRequest)),
+              Effect.flatMap((input) => vault.duplicateFile(input.path)),
+            ),
+          );
+          return;
+        }
+
+        if (url.pathname === "/api/delete") {
+          await replyEffect(
+            res,
+            200,
+            readJsonBody(req).pipe(
+              Effect.flatMap((raw) => decodePayload(raw, decodeDeleteEntryRequest)),
+              Effect.flatMap((input) => vault.deleteEntry(input.path)),
+            ),
+          );
+          return;
+        }
+
+        sendJson(res, 404, {
+          code: "NOT_FOUND",
+          message: "API endpoint not found.",
+        } satisfies VaultApiError);
+        return;
+      }
 
       if (method !== "GET" && method !== "HEAD") {
         sendJson(res, 405, {
@@ -133,13 +297,7 @@ export const startAppServer: (
       }
 
       if (url.pathname === "/api/tree") {
-        const exit = await runPromiseExit(vault.getTree);
-        if (Exit.isSuccess(exit)) {
-          sendJson(res, 200, exit.value);
-        } else {
-          const failure = exit.cause.reasons.find((reason) => reason._tag === "Fail")?.error;
-          sendVaultFailure(res, failure);
-        }
+        await replyEffect(res, 200, vault.getTree);
         return;
       }
 
@@ -155,13 +313,7 @@ export const startAppServer: (
           );
           return;
         }
-        const exit = await runPromiseExit(vault.readNote(notePath));
-        if (Exit.isSuccess(exit)) {
-          sendJson(res, 200, exit.value);
-        } else {
-          const failure = exit.cause.reasons.find((reason) => reason._tag === "Fail")?.error;
-          sendVaultFailure(res, failure);
-        }
+        await replyEffect(res, 200, vault.readNote(notePath));
         return;
       }
 

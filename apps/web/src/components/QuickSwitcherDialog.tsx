@@ -19,13 +19,15 @@ import {
   DialogTrigger,
 } from "@ui-sdk/react/dialog";
 import { FileTextIcon, SearchIcon } from "lucide-react";
+import type { ReactNode } from "react";
 
 interface QuickSwitcherDialogProps {
   readonly open: boolean;
   readonly files: readonly VaultFileNode[];
   readonly onOpenChange: (open: boolean) => void;
   readonly onSelectFile: (path: string) => void;
-  readonly children: (trigger: React.ReactNode) => React.ReactNode;
+  readonly onPrefetchFile: (path: string) => void;
+  readonly children: (trigger: ReactNode) => ReactNode;
 }
 
 export function QuickSwitcherDialog({
@@ -33,6 +35,7 @@ export function QuickSwitcherDialog({
   files,
   onOpenChange,
   onSelectFile,
+  onPrefetchFile,
   children,
 }: QuickSwitcherDialogProps) {
   const trigger = (
@@ -71,6 +74,7 @@ export function QuickSwitcherDialog({
                 key={file.path}
                 value={file.path}
                 keywords={file.folder ? [file.folder, file.path] : [file.name]}
+                onPointerEnter={() => onPrefetchFile(file.path)}
               >
                 <span className="flex min-w-0 items-center gap-2">
                   <CommandItemIcon>

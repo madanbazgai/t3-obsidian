@@ -1,9 +1,18 @@
 import {
+  decodeCreateFolderResponse,
+  decodeDeleteEntryResponse,
   decodeNoteDocument,
+  decodeRenameEntryResponse,
   decodeVaultApiError,
   decodeVaultEvent,
   decodeVaultTreeResponse,
+  type CreateFileRequest,
+  type CreateFolderRequest,
+  type CreateFolderResponse,
+  type DeleteEntryResponse,
   type NoteDocument,
+  type RenameEntryRequest,
+  type RenameEntryResponse,
   type VaultEvent,
   type VaultTreeResponse,
 } from "@t3-obsidian/contracts";
@@ -31,6 +40,19 @@ export class VaultClient extends Context.Service<
   {
     readonly fetchTree: Effect.Effect<VaultTreeResponse, VaultRequestError>;
     readonly fetchNote: (notePath: string) => Effect.Effect<NoteDocument, VaultRequestError>;
+    readonly createFile: (
+      input: CreateFileRequest,
+    ) => Effect.Effect<NoteDocument, VaultRequestError>;
+    readonly createFolder: (
+      input: CreateFolderRequest,
+    ) => Effect.Effect<CreateFolderResponse, VaultRequestError>;
+    readonly renameEntry: (
+      input: RenameEntryRequest,
+    ) => Effect.Effect<RenameEntryResponse, VaultRequestError>;
+    readonly duplicateFile: (notePath: string) => Effect.Effect<NoteDocument, VaultRequestError>;
+    readonly deleteEntry: (
+      entryPath: string,
+    ) => Effect.Effect<DeleteEntryResponse, VaultRequestError>;
     readonly subscribe: (onEvent: (event: VaultEvent) => void) => () => void;
   }
 >()("t3-obsidian/VaultClient") {}
@@ -64,9 +86,22 @@ const decodeErrorResponse = Effect.fn("VaultClient.decodeErrorResponse")(functio
   });
 });
 
-const fetchJson = Effect.fn("VaultClient.fetchJson")(function* (url: string) {
+const requestJson = Effect.fn("VaultClient.requestJson")(function* (
+  url: string,
+  init?: { readonly method?: "GET" | "POST"; readonly body?: unknown },
+) {
   const response = yield* Effect.tryPromise({
-    try: (signal) => fetch(url, { signal }),
+    try: (signal) =>
+      fetch(url, {
+        signal,
+        method: init?.method ?? "GET",
+        ...(init?.body !== undefined
+          ? {
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(init.body),
+            }
+          : {}),
+      }),
     catch: () =>
       new VaultRequestError({
         code: "IO_ERROR",
@@ -89,6 +124,23 @@ const fetchJson = Effect.fn("VaultClient.fetchJson")(function* (url: string) {
       }),
   });
 });
+
+function decodeOrFail<A>(
+  decode: (input: unknown) => Effect.Effect<A, Schema.SchemaError>,
+  raw: unknown,
+  label: string,
+): Effect.Effect<A, VaultRequestError> {
+  return decode(raw).pipe(
+    Effect.mapError(
+      () =>
+        new VaultRequestError({
+          code: "IO_ERROR",
+          detail: `Invalid ${label} payload.`,
+          status: 500,
+        }),
+    ),
+  );
+}
 
 function subscribeVaultEvents(onEvent: (event: VaultEvent) => void): () => void {
   if (typeof window === "undefined" || typeof WebSocket === "undefined") {
@@ -141,33 +193,39 @@ function subscribeVaultEvents(onEvent: (event: VaultEvent) => void): () => void 
 }
 
 export const layerLive = Layer.succeed(VaultClient, {
-  fetchTree: fetchJson("/api/tree").pipe(
-    Effect.flatMap((json) =>
-      decodeVaultTreeResponse(json).pipe(
-        Effect.mapError(
-          () =>
-            new VaultRequestError({
-              code: "IO_ERROR",
-              detail: "Invalid vault tree payload.",
-              status: 500,
-            }),
-        ),
-      ),
-    ),
+  fetchTree: requestJson("/api/tree").pipe(
+    Effect.flatMap((json) => decodeOrFail(decodeVaultTreeResponse, json, "vault tree")),
     Effect.withSpan("VaultClient.fetchTree"),
   ),
   fetchNote: Effect.fn("VaultClient.fetchNote")(function* (notePath: string) {
-    const json = yield* fetchJson(`/api/note?path=${encodeURIComponent(notePath)}`);
-    return yield* decodeNoteDocument(json).pipe(
-      Effect.mapError(
-        () =>
-          new VaultRequestError({
-            code: "IO_ERROR",
-            detail: "Invalid note payload.",
-            status: 500,
-          }),
-      ),
-    );
+    const json = yield* requestJson(`/api/note?path=${encodeURIComponent(notePath)}`);
+    return yield* decodeOrFail(decodeNoteDocument, json, "note");
+  }),
+  createFile: Effect.fn("VaultClient.createFile")(function* (input: CreateFileRequest) {
+    const json = yield* requestJson("/api/files", { method: "POST", body: input });
+    return yield* decodeOrFail(decodeNoteDocument, json, "created note");
+  }),
+  createFolder: Effect.fn("VaultClient.createFolder")(function* (input: CreateFolderRequest) {
+    const json = yield* requestJson("/api/folders", { method: "POST", body: input });
+    return yield* decodeOrFail(decodeCreateFolderResponse, json, "created folder");
+  }),
+  renameEntry: Effect.fn("VaultClient.renameEntry")(function* (input: RenameEntryRequest) {
+    const json = yield* requestJson("/api/rename", { method: "POST", body: input });
+    return yield* decodeOrFail(decodeRenameEntryResponse, json, "rename");
+  }),
+  duplicateFile: Effect.fn("VaultClient.duplicateFile")(function* (notePath: string) {
+    const json = yield* requestJson("/api/duplicate", {
+      method: "POST",
+      body: { path: notePath },
+    });
+    return yield* decodeOrFail(decodeNoteDocument, json, "duplicated note");
+  }),
+  deleteEntry: Effect.fn("VaultClient.deleteEntry")(function* (entryPath: string) {
+    const json = yield* requestJson("/api/delete", {
+      method: "POST",
+      body: { path: entryPath },
+    });
+    return yield* decodeOrFail(decodeDeleteEntryResponse, json, "delete");
   }),
   subscribe: subscribeVaultEvents,
 });

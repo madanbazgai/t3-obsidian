@@ -17,11 +17,13 @@ interface MarkdownPreviewProps {
   readonly error: string | null;
   readonly files: readonly VaultFileNode[];
   readonly onOpenNote: (path: string) => void;
+  readonly onPrefetchNote?: (path: string) => void;
 }
 
 interface RenderContext {
   readonly files: readonly VaultFileNode[];
   readonly onOpenNote: (path: string) => void;
+  readonly onPrefetchNote?: ((path: string) => void) | undefined;
 }
 
 function makeKeyAllocator(prefix: string): (signature: string) => string {
@@ -51,6 +53,9 @@ function renderInlineTokens(
           key={key}
           href={resolved ? `#${encodeURIComponent(resolved)}` : "#"}
           className="vault-wikilink"
+          onPointerEnter={() => {
+            if (resolved) ctx.onPrefetchNote?.(resolved);
+          }}
           onClick={(event) => {
             event.preventDefault();
             if (resolved) {
@@ -306,7 +311,14 @@ function renderBlockTokens(
   });
 }
 
-export function MarkdownPreview({ note, loading, error, files, onOpenNote }: MarkdownPreviewProps) {
+export function MarkdownPreview({
+  note,
+  loading,
+  error,
+  files,
+  onOpenNote,
+  onPrefetchNote,
+}: MarkdownPreviewProps) {
   if (error) {
     return (
       <div className="mx-auto max-w-[660px] px-10 py-12 text-sm text-[var(--ui-destructive)]">
@@ -323,7 +335,7 @@ export function MarkdownPreview({ note, loading, error, files, onOpenNote }: Mar
     );
   }
 
-  const tokens = parseMarkdownTokens(note.content);
+  const tokens = parseMarkdownTokens(note.content, note.revision);
   const hasMeta = note.frontmatter.tags.length > 0 || Boolean(note.frontmatter.updated);
 
   return (
@@ -347,7 +359,7 @@ export function MarkdownPreview({ note, loading, error, files, onOpenNote }: Mar
       ) : null}
 
       <article className="vault-prose">
-        {renderBlockTokens(tokens, { files, onOpenNote }, note.revision)}
+        {renderBlockTokens(tokens, { files, onOpenNote, onPrefetchNote }, note.revision)}
       </article>
     </div>
   );
